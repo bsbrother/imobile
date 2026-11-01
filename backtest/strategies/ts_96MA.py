@@ -200,6 +200,102 @@ def get_index_returns(end_date: str, period: int = 20) -> float:
     return 0.0
 
 
+# ── Bulk OHLCV: rolling panel cache ───────────────────────────────────────────
+# get_bulk_ohlcv_by_date_range() rebuilds {code: DataFrame} from scratch on every call
+# (one iterrows() per stock per date), and the engine spawns a fresh subprocess for each
+# session: 280 trading days x ~5,500 stocks is ~1.5M row conversions per session — measured
+# 4 min/session on the 2025-08 flow months, against 15 s early in the same run. Keep the
+# assembled panel in the cross-process pickle cache and extend it by the single new date
+# each session. Only bars <= the reference date enter the view, so the cache cannot leak
+# future data (same contract as ts_turning_point.load_panel).
+TS96_PANEL_CACHE = os.getenv('TS96_PANEL_CACHE', 'true').lower() in ('1', 'true', 'yes')
+TS96_PANEL_KEY = os.getenv('TS96_PANEL_CACHE_KEY') or (
+    os.getenv('TP_PANEL_CACHE_KEY', 'tp_ohlcv_panel_v1') + '_96ma')
+TS96_PANEL_COLS = ['ts_code', 'trade_date', 'open', 'high', 'low', 'close',
+                   'pre_close', 'vol', 'amount']
+TS96_HEADROOM = 10          # extra trading days kept before the needed window
+
+
+def _bulk_to_long(bulk: dict) -> pd.DataFrame:
+    """{ts_code: ohlcv DataFrame} -> one long DataFrame of TS96_PANEL_COLS."""
+    frames = []
+    for code, sdf in bulk.items():
+        if sdf is None or sdf.empty:
+            continue
+        sub = sdf.copy()
+        sub['ts_code'] = code
+        for col in TS96_PANEL_COLS:
+            if col not in sub.columns:
+                sub[col] = np.nan
+        frames.append(sub[TS96_PANEL_COLS])
+    if not frames:
+        return pd.DataFrame(columns=pd.Index(TS96_PANEL_COLS))
+    out = pd.concat(frames, ignore_index=True)
+    out['trade_date'] = out['trade_date'].astype(str)
+    return out.drop_duplicates(subset=['ts_code', 'trade_date'], keep='last')
+
+
+def load_bulk_ohlcv(start_date: str, end_date: str) -> dict:
+    """{ts_code: DataFrame} for [start_date, end_date], served from a rolling panel."""
+    cache = None
+    if TS96_PANEL_CACHE:
+        try:
+            from backtest.data.cache import get_global_cache
+            cache = get_global_cache()
+        except Exception as exc:                      # a cache must never break a run
+            logger.warning(f"[ts_96MA] panel cache unavailable: {exc}")
+
+    full = None
+    if cache is not None:
+        try:
+            panel = cache.get(TS96_PANEL_KEY)
+        except Exception:
+            panel = None
+        if isinstance(panel, dict) and isinstance(panel.get('df'), pd.DataFrame) \
+                and not panel['df'].empty:
+            full = panel['df'].copy()
+            full['trade_date'] = full['trade_date'].astype(str)
+
+    if full is None:
+        full = _bulk_to_long(data_provider.get_bulk_ohlcv_by_date_range(start_date, end_date))
+        logger.info(f"[ts_96MA] panel built: {len(full)} rows {start_date}..{end_date}")
+    else:
+        first, through = str(full['trade_date'].min()), str(full['trade_date'].max())
+        if through < end_date:                        # tail gap
+            tail = _bulk_to_long(data_provider.get_bulk_ohlcv_by_date_range(through, end_date))
+            full = pd.concat([full, tail], ignore_index=True)
+            logger.info(f"[ts_96MA] panel tail backfill {through}..{end_date} (+{len(tail)} rows)")
+        if first > start_date:                        # head gap
+            head = _bulk_to_long(data_provider.get_bulk_ohlcv_by_date_range(start_date, first))
+            full = pd.concat([full, head], ignore_index=True)
+            logger.info(f"[ts_96MA] panel head backfill {start_date}..{first} (+{len(head)} rows)")
+        full = full.drop_duplicates(subset=['ts_code', 'trade_date'], keep='last')
+        logger.info(f"[ts_96MA] panel from cache: {len(full)} rows {first}..{through}")
+
+    if full is None or full.empty:
+        logger.error(f"[ts_96MA] NO OHLCV data for {start_date}..{end_date}")
+        return {}
+
+    floor = (get_trading_days_before(start_date, TS96_HEADROOM)
+             if TS96_HEADROOM > 0 else start_date)
+    store = full[full['trade_date'] >= floor]
+    if cache is not None and not store.empty:
+        try:
+            cache.set(TS96_PANEL_KEY,
+                      {'df': store, 'through': str(store['trade_date'].max())},
+                      ttl=30 * 24 * 3600)
+        except Exception as exc:
+            logger.warning(f"[ts_96MA] panel cache write failed: {exc}")
+
+    # View: exactly the window this session may look at — no bar after `end_date`.
+    view = store[(store['trade_date'] >= start_date) & (store['trade_date'] <= end_date)].copy()
+    for col in TS96_PANEL_COLS:
+        if col not in ('ts_code', 'trade_date'):
+            view[col] = pd.to_numeric(view[col], errors='coerce')
+    return {code: sub.sort_values('trade_date').reset_index(drop=True)
+            for code, sub in view.groupby('ts_code', sort=False)}
+
+
 def analyze_stock_96mv(ts_code: str, df: pd.DataFrame,
                        index_returns_20d: float = 0.0) -> Optional[dict]:
     """
@@ -503,7 +599,7 @@ def pick_96mv_stocks(end_date: str, max_picks: int = 10) -> pd.DataFrame:
     # === BULK DATA FETCH ===
     start_date = get_trading_days_before(end_date, LOOKBACK_DAYS)
     logger.info(f"[ts_96MA] Bulk fetching OHLCV data from {start_date} to {end_date}...")
-    all_stock_data = data_provider.get_bulk_ohlcv_by_date_range(start_date, end_date)
+    all_stock_data = load_bulk_ohlcv(start_date, end_date)
     logger.info(f"[ts_96MA] Bulk fetch complete: {len(all_stock_data)} stocks with data")
 
     # Analyze all stocks

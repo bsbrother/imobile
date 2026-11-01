@@ -117,6 +117,27 @@ DRAWDOWN_BUDGET = {
 _FLATTEN_STATE: dict = {}
 
 
+def _apply_delegate_section(delegate: str) -> dict:
+    """Export a switch delegate's whole .env section into this session's environment.
+
+    A switch run scopes the arm sections out (src=ts_switch_momentum owns none), and a
+    section is not just book size: the turning arm's exits live there too
+    (TAKE_PROFIT_PCT, TP_SKIP_REGIMES, SL_ENABLED, REVIEW_COMPOUND_SIZING). Restoring the
+    values is only half of it — every child replays the parent's scoped-out list on import
+    (backtest/__init__.py), so the keys must also be released from that list, or cli.py
+    deletes them again and sizes a 2-slot book at the 10-slot default.
+
+    Returns the values applied ({} when the delegate has no section).
+    """
+    from backtest.utils.strategy_env import release_scoped_out, section_values
+
+    vals = section_values(delegate)
+    for key, value in vals.items():
+        os.environ[key] = value
+    release_scoped_out(list(vals))
+    return vals
+
+
 def _switch_flatten_today(this_date: str) -> bool:
     """True on the first session of a month whose scheduled delegate differs from the last."""
     if os.getenv('SWITCH_FLATTEN', '0').strip().lower() not in ('true', '1', 'yes'):
@@ -3041,13 +3062,12 @@ def pick_orders_trading(start_date: Optional[str]=None, end_date: Optional[str]=
 
         if _switch_delegate:
             try:
-                from backtest.utils.strategy_env import section_values
                 _key = f'MAX_POS_{regime.upper()}'
-                _vals = section_values(_switch_delegate)
+                _vals = _apply_delegate_section(_switch_delegate)
                 if _key in _vals:
                     logger.info(f"[{this_date}] Book size from delegate {_switch_delegate}: "
                                 f"{_vals[_key]} positions (engine {regime.upper()} "
-                                f"default {MAX_POSITIONS})")
+                                f"default {MAX_POSITIONS}); MAX_POS_* exported to children")
                     MAX_POSITIONS = int(_vals[_key])
                 else:
                     logger.debug(f"[{this_date}] delegate {_switch_delegate} sets no {_key}; "

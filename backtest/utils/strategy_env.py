@@ -350,6 +350,25 @@ def export_scoped_out(keys: Iterable[str], environ: MutableMapping[str, str] | N
         env[SCOPED_OUT_MARK] = ",".join(sorted(merged))
 
 
+def release_scoped_out(keys: Iterable[str], environ: MutableMapping[str, str] | None = None) -> None:
+    """Un-record keys the parent now sets on purpose, so children keep them.
+
+    A switch run scopes out MAX_POS_* (its own section owns none) and then resolves the
+    delegated arm per month. Exporting the delegate's values is not enough: `backtest/__init__`
+    replays the scoped-out list in every child, so cli.py deleted them again on import and
+    sized positions at the engine default. Release them here after exporting.
+    """
+    import os
+
+    env = environ if environ is not None else os.environ
+    current = {k for k in env.get(SCOPED_OUT_MARK, "").split(",") if k}
+    remaining = current - {k for k in keys if k}
+    if remaining:
+        env[SCOPED_OUT_MARK] = ",".join(sorted(remaining))
+    else:
+        env.pop(SCOPED_OUT_MARK, None)
+
+
 def drop_scoped_out(environ: MutableMapping[str, str] | None = None) -> list[str]:
     """Remove the keys the parent said it scoped out. Called after a flat load_dotenv()."""
     import os

@@ -34,6 +34,6 @@ fi
 echo "== $(date '+%F %T') regime-switch 2024 start"
 PYTHONPATH= REPORT_DIR=backtest/results \
     .venv/bin/python backtest/engine.py "$START" "$END" ts_switch_by_regime \
-    --no-search --no-ai >> "$RUNLOG" 2>&1
+    --no-search --no-ai >> "$LOG" 2>&1
 echo "== $(date '+%F %T') regime-switch 2024 rc=$? dir=$OUT"
 grep -m1 'Total Return' "$OUT"/report_period_*.md 2>/dev/null

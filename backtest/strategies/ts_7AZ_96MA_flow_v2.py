@@ -95,6 +95,12 @@ VOL_BOOST_SCORE       = float(os.getenv('VOL_BOOST_SCORE', '3.0'))     # score i
 # V2: Bear-market position cap (env-overridable)
 BEAR_MAX_POS = int(os.getenv('BEAR_MAX_POS', '8'))  # default 8 (v1 had no cap beyond config)
 
+# Regimes in which the picker emits nothing — no NEW entries, existing positions still exit
+# through the normal rules. Default empty = every regime trades (the shipped behaviour).
+# Same contract as ts_turning_point's TP_SKIP_REGIMES, which is why the 2026-10 bear month
+# cost that strategy nothing while this one lost 11%.
+FLOW_SKIP_REGIMES = {r.strip().lower() for r in os.getenv('FLOW_SKIP_REGIMES', '').split(',') if r.strip()}
+
 # ── V2.1 LEVER 1: extension cap (env-gated, default OFF = baseline) ────
 # Evidence (2026-09 backtest analysis, 1351 picks): picks that had ALREADY run
 # >100% in the prior 60 trading days carry a 19.3% chance of -15% within 10
@@ -816,6 +822,17 @@ def _regime_96ma(end_date: str) -> bool:
         return False
 
 
+def _regime_gate(ref_date: str) -> bool:
+    """True when FLOW_SKIP_REGIMES says this regime gets no NEW picks.
+
+    The gate withholds entries only: the engine keeps running its exit rules on the existing
+    book. Empty FLOW_SKIP_REGIMES (the shipped default) makes this a no-op.
+    """
+    if not FLOW_SKIP_REGIMES:
+        return False
+    return _detect_regime_cached(ref_date) in FLOW_SKIP_REGIMES
+
+
 def _write_output(df: pd.DataFrame) -> None:
     selected_stocks = []
     if df is not None and not df.empty:
@@ -851,6 +868,14 @@ if __name__ == "__main__":
         date = get_trading_days_before(target_date, 1)
 
     logger.info(f"[ts_7AZ_96MA_flow_v2] target {target_date} ref {date}")
+
+    # Regime gate: emit no picks in the configured regimes. The engine still runs its normal
+    # exit logic on whatever is already held, so this only withholds NEW entries.
+    if _regime_gate(date):
+        logger.info(f"[ts_7AZ_96MA_flow_v2] FLOW_SKIP_REGIMES={sorted(FLOW_SKIP_REGIMES)} "
+                    f"-> no picks in {_detect_regime_cached(date)}")
+        _write_output(pd.DataFrame())
+        raise SystemExit(0)
 
     from backtest.strategies.ts_7AZ import pick_strong_stocks
     from backtest.strategies.ts_96MA import pick_96mv_stocks

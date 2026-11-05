@@ -570,3 +570,15 @@ regime map (12/10/8/5) while `engine.py` logged its limit from
 same env knobs with the same defaults (no behaviour change when unset), verified
 by order size (¥50k → ¥150k inside the 25% cap) and guarded by
 `tests/test_position_limit_knob.py`.
+
+### `_conc2` in a result-directory name is not a strategy
+
+Directory names ending `_ts_turning_point_conc2` are written by `trading_test/ab_turning_*.sh`
+for "`ts_turning_point` with `MAX_POS_*=2`". There is no such strategy module. Since the
+`.env` section now pins `MAX_POS_*=2` as the shipped configuration, a plain `ts_turning_point`
+run **is** that arm — a 12-slot book only appears if the section is removed.
+
+Confirmed on the 2024 window (2026-11-05): the explicit-override arm and the plain run produced
+identical output — 242 sessions, 0 differing daily NAVs, final ¥708,975.35 (+18.16 %, maxDD
+−8.74 %) on both. `trading_test/run_conc2_2024.sh` reproduces it.
+

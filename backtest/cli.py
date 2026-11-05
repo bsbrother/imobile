@@ -33,6 +33,31 @@ from .analysis.indicators import TechnicalIndicators
 from .utils.market_regime import detect_market_regime
 from .utils.limit_board import board_band
 
+def _slot_notional(initial_cash, sizing_cash, max_positions, env=None) -> float:
+    """Per-slot notional for one BUY — the whole sizing contract in one testable place.
+
+    base      initial capital, or the cash actually available when REVIEW_COMPOUND_SIZING
+              is on (max of the two, so early months are unchanged)
+    slots     FLOW_SIZE_SLOTS when set, otherwise the position cap
+    cap       25 % of base per position, whatever the slot maths says
+
+    The denominator matters more than the multiplier: with max_positions=12 and ~6 names
+    actually held, sizing at base/12 leaves the book ~29 % invested (2026 measured), so
+    FLOW_SIZE_SLOTS=6 is the knob that removes the cash drag.
+    """
+    env = os.environ if env is None else env
+    base = float(initial_cash or 0.0)
+    if env.get('REVIEW_COMPOUND_SIZING', 'false').lower() in ('1', 'true', 'yes'):
+        base = max(base, float(sizing_cash or 0.0))
+    override = (env.get('FLOW_SIZE_SLOTS', '') or '').strip()
+    try:
+        slots = int(override) if override else max(1, int(max_positions or 1))
+    except ValueError:  # a typo must not kill a run — fall back to the position cap
+        slots = max(1, int(max_positions or 1))
+    per_slot = base / max(1, slots)
+    return min(per_slot, base * 0.25)
+
+
 def create_parser() -> argparse.ArgumentParser:
     """Create and configure the argument parser."""
     parser = argparse.ArgumentParser(
@@ -650,22 +675,11 @@ def analyze_stocks_and_generate_orders(stocks_file: Optional[str] = None,
                     logger.info(f"Symbol {symbol} is already held, assigning 0 buy_quantity to preserve cash.")
                 else:
                     if position_sizing_enabled:
-                        # Sizing base. By default this is the INITIAL capital, which caps total
-                        # deployment at initial_cash forever: per_slot_cash * max_positions ==
-                        # initial_cash, so as equity grows past it the invested fraction decays
-                        # and the account accumulates idle cash.
-                        # REVIEW_COMPOUND_SIZING raises the base to the cash actually available,
-                        # so position size scales with the account. It never drops below the
-                        # original behaviour (the initial_cash floor), which keeps the early
-                        # months unchanged when equity is still near its starting value.
-                        sizing_base = float(initial_cash or 0.0)
-                        if os.getenv('REVIEW_COMPOUND_SIZING', 'false').lower() in ('1', 'true', 'yes'):
-                            sizing_base = max(sizing_base, sizing_cash_base)
-                        slots = max(1, int(max_positions or 1))
-                        per_slot_cash = sizing_base / slots
-                        # Max 25% of capital per position to avoid concentration (e.g. 中际旭创 at 59%)
-                        max_position_cash = sizing_base * 0.25
-                        effective_slot_cash = min(per_slot_cash, max_position_cash)
+                        # Sizing (see _slot_notional): the base is INITIAL capital unless
+                        # REVIEW_COMPOUND_SIZING is on, in which case it grows with the cash
+                        # actually available; the divisor is the position cap unless
+                        # FLOW_SIZE_SLOTS says how many names the run really holds.
+                        effective_slot_cash = _slot_notional(initial_cash, sizing_cash_base, max_positions)
                     else:
                         # Disable sizing limits — distribute ALL remaining cash evenly across remaining slots
                         effective_slot_cash = float(remaining_cash) / max(1, remaining_slots)

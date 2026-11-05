@@ -515,12 +515,21 @@ def _institutional_flow(code6: str, ref_date: str, ts_code: str | None = None) -
 
 def _detect_regime_cached(ref_date: str) -> str:
     """Detect market regime for the given ref_date. Uses the market_regime module
-    which caches results — repeated calls per backtest day are cheap."""
+    which caches results — repeated calls per backtest day are cheap.
+
+    The module path is backtest.utils.market_regime. It used to say backtest.market_regime,
+    which does not exist, and the bare `except` below turned that ModuleNotFoundError into a
+    silent 'normal' — so every regime-conditional threshold in _apply_flow_filter_v2 used the
+    normal profile for three years of runs, and FLOW_SKIP_REGIMES could never match 'bear'.
+    Failing loudly (and falling back to normal) is the only way this stays fixed.
+    """
     try:
-        from backtest.market_regime import detect_market_regime
+        from backtest.utils.market_regime import detect_market_regime
         result = detect_market_regime(ref_date)
         return str(result.get('regime', 'normal')).lower()
-    except Exception:
+    except Exception as e:  # noqa: BLE001 — a missing regime must not kill the run
+        logger.warning(f"[ts_7AZ_96MA_flow_v2] regime detection failed for {ref_date} "
+                       f"({type(e).__name__}: {e}) — falling back to 'normal'")
         return 'normal'
 
 

@@ -264,6 +264,30 @@ def _run_cli_command(*args: str) -> None:
         )
 
 
+# Strategy src -> (script, extra args). Module level so tests and callers can read it.
+_STRATEGY_SCRIPTS = {
+    'ts_longup':        ('backtest/strategies/ts_longup.py', []),
+    'ts_hma':           ('backtest/strategies/ts_hma.py', []),
+    'ts_96MA':           ('backtest/strategies/ts_96MA.py', []),
+    'ts_7AZ_96MA':       ('backtest/strategies/ts_7AZ_96MA.py', []),
+    'ts_7AZ_96MA_flow':  ('backtest/strategies/ts_7AZ_96MA_flow.py', []),
+    'ts_7AZ_96MA_flow_v2': ('backtest/strategies/ts_7AZ_96MA_flow_v2.py', []),
+    'ts_7AZ_96MA_flow_review': ('backtest/strategies/ts_7AZ_96MA_flow_review.py', []),
+    'ts_7AZ_96MA_flow_review_size4': ('backtest/strategies/ts_7AZ_96MA_flow_review_size4.py', []),
+    'ts_7AZ_96MA_flow_review_longterm': ('backtest/strategies/ts_7AZ_96MA_flow_review_longterm.py', []),
+    'ts_daily':         ('backtest/strategies/ts_daily.py', []),
+    'ts_7AZ':           ('backtest/strategies/ts_7AZ.py', ['ts_7AZ']),
+    'ts_7AZ_grok':      ('backtest/strategies/ts_7AZ_grok.py', ['ts_7AZ_grok']),
+    'ts_ao_er':         ('backtest/strategies/ts_ao_er.py', []),
+    'ts_multi_swing_defensive': ('backtest/strategies/ts_multi_swing_defensive.py', []),
+    'ts_multi_skills':    ('backtest/strategies/ts_multi_skills.py', []),
+    'ts_switch_by_regime': ('backtest/strategies/ts_switch_by_regime.py', []),
+    'ts_turning_point':  ('backtest/strategies/ts_turning_point.py', []),
+    'ts_flow_turning':   ('backtest/strategies/ts_flow_turning.py', []),
+    'ts_switch_momentum': ('backtest/strategies/ts_switch_momentum.py', []),
+}
+
+
 def pick_stocks_to_file(this_date: str, src: str = 'ts_7AZ_96MA_flow_review', backtest_search: bool = True, backtest_ai: bool = True) -> str:
     """
     Pick stocks and save to a file for a specific date.
@@ -321,26 +345,6 @@ def pick_stocks_to_file(this_date: str, src: str = 'ts_7AZ_96MA_flow_review', ba
     _flags_str = " ".join(_flags)
     # Strategy dispatch table — maps src to (script, extra_args).
     # All scripts receive this_date + flags; some get an extra strategy-name arg.
-    _STRATEGY_SCRIPTS = {
-        'ts_longup':        ('backtest/strategies/ts_longup.py', []),
-        'ts_hma':           ('backtest/strategies/ts_hma.py', []),
-        'ts_96MA':           ('backtest/strategies/ts_96MA.py', []),
-        'ts_7AZ_96MA':       ('backtest/strategies/ts_7AZ_96MA.py', []),
-        'ts_7AZ_96MA_flow':  ('backtest/strategies/ts_7AZ_96MA_flow.py', []),
-        'ts_7AZ_96MA_flow_v2': ('backtest/strategies/ts_7AZ_96MA_flow_v2.py', []),
-        'ts_7AZ_96MA_flow_review': ('backtest/strategies/ts_7AZ_96MA_flow_review.py', []),
-        'ts_7AZ_96MA_flow_review_longterm': ('backtest/strategies/ts_7AZ_96MA_flow_review_longterm.py', []),
-        'ts_daily':         ('backtest/strategies/ts_daily.py', []),
-        'ts_7AZ':           ('backtest/strategies/ts_7AZ.py', ['ts_7AZ']),
-        'ts_7AZ_grok':      ('backtest/strategies/ts_7AZ_grok.py', ['ts_7AZ_grok']),
-        'ts_ao_er':         ('backtest/strategies/ts_ao_er.py', []),
-        'ts_multi_swing_defensive': ('backtest/strategies/ts_multi_swing_defensive.py', []),
-        'ts_multi_skills':    ('backtest/strategies/ts_multi_skills.py', []),
-        'ts_switch_by_regime': ('backtest/strategies/ts_switch_by_regime.py', []),
-        'ts_turning_point':  ('backtest/strategies/ts_turning_point.py', []),
-        'ts_flow_turning':   ('backtest/strategies/ts_flow_turning.py', []),
-        'ts_switch_momentum': ('backtest/strategies/ts_switch_momentum.py', []),
-    }
 
     # Per-run pick output path. Every strategy used to write the SHARED /tmp/tmp, so
     # two concurrent runs clobbered each other — one silently consuming the other's
@@ -2972,7 +2976,8 @@ def pick_orders_trading(start_date: Optional[str]=None, end_date: Optional[str]=
     # net-buy. Fail loudly rather than produce a number nobody can compare;
     # LHB_COVERAGE_GUARD=warn|off relaxes it.
     if start_date and end_date and src in (
-        'ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_v2', 'ts_7AZ_96MA_flow',
+        'ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_size4',
+        'ts_7AZ_96MA_flow_v2', 'ts_7AZ_96MA_flow',
     ):
         from backtest.strategies.ts_7AZ_96MA_flow_v2 import check_lhb_coverage
         check_lhb_coverage(start_date, end_date)
@@ -3194,7 +3199,8 @@ def pick_orders_trading(start_date: Optional[str]=None, end_date: Optional[str]=
         # writes none, so a stale flow review must not resize a 2-slot book. `_switch_delegate`
         # is resolved above from the same schedule that picks tonight's arm.
         _review_src = _switch_delegate or src
-        if _review_src in ('ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_longterm',
+        if _review_src in ('ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_size4',
+                           'ts_7AZ_96MA_flow_review_longterm',
                            'ts_switch_by_regime', 'ts_flow_turning') \
                 and os.path.exists(_review_path):
             try:
@@ -3279,7 +3285,7 @@ def pick_orders_trading(start_date: Optional[str]=None, end_date: Optional[str]=
 
 if __name__ == '__main__':
     _valid_sources = ['ts_go', 'ts_daily',
-                      'ts_longup', 'ts_hma', 'ts_96MA', 'ts_7AZ_96MA', 'ts_7AZ_96MA_flow', 'ts_7AZ_96MA_flow_v2', 'ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_longterm', 'ts_7AZ', 'ts_7AZ_grok', 'ts_ao_er', 'ts_multi_swing_defensive', 'ts_multi_skills',
+                      'ts_longup', 'ts_hma', 'ts_96MA', 'ts_7AZ_96MA', 'ts_7AZ_96MA_flow', 'ts_7AZ_96MA_flow_v2', 'ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_size4', 'ts_7AZ_96MA_flow_review_longterm', 'ts_7AZ', 'ts_7AZ_grok', 'ts_ao_er', 'ts_multi_swing_defensive', 'ts_multi_skills',
  'ts_switch_by_regime', 'ts_turning_point', 'ts_flow_turning', 'ts_switch_momentum']
 
     parser = argparse.ArgumentParser(

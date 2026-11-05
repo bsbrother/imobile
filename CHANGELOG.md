@@ -2,6 +2,31 @@
 
 Key changes and milestones in iMobile development.
 
+## 2026-11 (ts_7AZ_96MA_flow_review_size4 — the cash-drag fix, shipped as its own strategy)
+
+The flow pipeline funds 2-3 names per session against a 12-slot cap and holds each one session, so
+it ran 2026 at **29.3 % deployed** — 70 % of the account in cash. `FLOW_SIZE_SLOTS=4` divides the
+sizing base by 4 instead of the position cap, same picks and same exits:
+
+| arm | return | maxDD | deployed | median ticket |
+|---|---|---|---|---|
+| flow-review (regime detector fixed) | +40.55 % | −20.16 % | 29.3 % | ¥48.3k |
+| `FLOW_SIZE_SLOTS=6` | +56.43 % | −18.68 % | 29.1 % | ¥93.6k |
+| **`FLOW_SIZE_SLOTS=4` → shipped as `ts_7AZ_96MA_flow_review_size4`** | **+65.11 %** | −24.33 % | 31.7 % | ¥139.5k |
+| size4 + `FLOW_SKIP_REGIMES=bear` | +60.73 % | −12.89 % | 26.1 % | ¥133.1k |
+| size4 + bear gate + `FLOW_MAX_HOLD_DAYS=2` | +63.03 % | −16.80 % | 23.8 % | ¥131.2k |
+| `FLOW_SIZE_SLOTS=3` + 40 % cap + gate | +29.47 % | −19.87 % | 26.6 % | ¥144.0k |
+
+New strategy `backtest/strategies/ts_7AZ_96MA_flow_review_size4.py` pins only that knob and
+delegates the rest to `ts_7AZ_96MA_flow_review.py`; registered in the engine strategy table,
+the argparse source list, the LHB coverage guard and the review allowlist. `FLOW_MAX_POS_PCT`
+(default 0.25) added to the sizing path so a wider concentration cap needs no code change. The
++65.11 % arm's result directory is the only flow run kept in `backtest/results/`; the other ten
+A/B arms are archived in `backtest/_results_pruned_20261106_073506/results_flow_ab.tar.gz`.
+
+Bounded by the honest caveat: the gain is deployment, not alpha — drawdown goes −20.16 % →
+−24.33 %, and the bear gate (default off) buys back 4.4 pp of return for less than half the DD.
+
 ## 2026-11 (ts_switch_momentum measured on a window it never saw — born in-sample, dies out-of-sample)
 
 The momentum switch (delegate each month to whichever arm won the trailing month) was derived

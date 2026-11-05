@@ -93,18 +93,12 @@ def _write_output(df: pd.DataFrame) -> None:
     logger.info(f"[ts_7AZ_96MA_flow_review] Saved {len(selected_stocks)} picks to {output_file}")
 
 
-if __name__ == "__main__":
-    argv = sys.argv[1:]
-    lookahead = False
-    if '--lookahead' in argv:
-        lookahead = True
-        argv.remove('--lookahead')
+def run(target_date: str, lookahead: bool = False) -> None:
+    """Pick stocks for target_date, write the pick file, then run the post-market review.
 
-    if len(argv) >= 1:
-        target_date = convert_trade_date(argv[0])
-    else:
-        target_date = str(pd.Timestamp.today().strftime('%Y%m%d'))
-
+    Kept as a function (not an inline __main__ body) so a variant strategy can pin its own
+    knobs and then delegate here instead of copying this pipeline.
+    """
     date = target_date
     if not lookahead:
         date = get_trading_days_before(target_date, 1)
@@ -186,3 +180,10 @@ if __name__ == "__main__":
 
     # ── Step 3: Run review (pick_stocks files now exist in REVIEW_RESULTS_DIR) ──
     _run_review_and_write(target_date)
+
+
+if __name__ == "__main__":
+    _argv = [a for a in sys.argv[1:] if a != '--lookahead']
+    _lookahead = '--lookahead' in sys.argv[1:]
+    _target = convert_trade_date(_argv[0]) if _argv else str(pd.Timestamp.today().strftime('%Y%m%d'))
+    run(_target, lookahead=_lookahead)

@@ -49,3 +49,13 @@ def test_zero_or_missing_positions_does_not_divide_by_zero():
     # a missing cap degrades to a single slot, which the 25 % cap then limits
     assert _slot_notional(600000, 600000, 0, env={}) == 150000
     assert _slot_notional(600000, 600000, None, env={}) == 150000
+
+
+def test_concentration_cap_is_configurable():
+    env = {'FLOW_MAX_POS_PCT': '0.33'}
+    assert _slot_notional(600000, 600000, 12, env=dict(env, FLOW_SIZE_SLOTS='3')) == 198000
+
+
+def test_garbage_cap_falls_back_to_25pc():
+    env = {'FLOW_SIZE_SLOTS': '2', 'FLOW_MAX_POS_PCT': 'lots'}
+    assert _slot_notional(600_000, 600_000, 12, env=env) == 150000

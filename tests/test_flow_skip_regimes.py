@@ -61,3 +61,18 @@ def test_gate_writes_an_empty_pick_file(tmp_path, monkeypatch):
     mod._write_output(__import__('pandas').DataFrame())
     import json
     assert json.loads(out.read_text())['selected_stocks'] == []
+
+
+def test_gate_runs_inside_the_production_entry_path(monkeypatch, reload_with):
+    """ts_7AZ_96MA_flow_review.py imports _apply_flow_filter_v2 and never runs v2's __main__,
+    so the gate must be inside the filter — that is what the first two A/Bs got wrong."""
+    import pandas as pd
+    mod = reload_with(FLOW_SKIP_REGIMES='bear')
+    monkeypatch.setattr(mod, '_detect_regime_cached', lambda d: 'bear')
+    df = pd.DataFrame({'ts_code': ['600000.SH', '000001.SZ'], 'rank': [1, 2]})
+    out = mod._apply_flow_filter_v2(df, '20261009')
+    assert out is not None and out.empty
+    # and it must not touch the book on a non-skipped regime
+    monkeypatch.setattr(mod, '_detect_regime_cached', lambda d: 'bull')
+    out2 = mod._apply_flow_filter_v2(df, '20260506')
+    assert out2 is not None and not out2.empty

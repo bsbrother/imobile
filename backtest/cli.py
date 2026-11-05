@@ -55,7 +55,11 @@ def _slot_notional(initial_cash, sizing_cash, max_positions, env=None) -> float:
     except ValueError:  # a typo must not kill a run — fall back to the position cap
         slots = max(1, int(max_positions or 1))
     per_slot = base / max(1, slots)
-    return min(per_slot, base * 0.25)
+    try:
+        cap_pct = float(env.get('FLOW_MAX_POS_PCT', '0.25') or 0.25)
+    except ValueError:
+        cap_pct = 0.25
+    return min(per_slot, base * cap_pct)
 
 
 def create_parser() -> argparse.ArgumentParser:

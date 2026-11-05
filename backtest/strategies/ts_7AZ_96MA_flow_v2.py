@@ -587,14 +587,23 @@ def _volume_boost(code6: str, ref_date: str, ts_code: str) -> float:
 
 def _apply_flow_filter_v2(df: pd.DataFrame, ref_date: str) -> pd.DataFrame:
     """V2: Re-rank candidates with regime-adaptive LHB filter + volume boost.
-    
+
     Improvements over V1:
     1. Regime-adaptive screen thresholds (stricter in bear, looser in bull)
     2. Regime-adaptive boost coefficients
     3. Volume-confirmation boost for stocks with elevated relative volume
+    4. FLOW_SKIP_REGIMES: emit no candidates in the listed regimes (opt-in, default off)
+
+    The regime gate lives HERE, not in v2's __main__, because the production entry point
+    `ts_7AZ_96MA_flow_review.py` imports this function and never runs v2's main — which is
+    why the first two bear-gate A/Bs reproduced their baselines to the cent.
     """
     if df is None or df.empty:
         return df
+    if _regime_gate(ref_date):
+        logger.info(f"[ts_7AZ_96MA_flow_v2] FLOW_SKIP_REGIMES={sorted(FLOW_SKIP_REGIMES)} "
+                    f"-> 0 candidates on {ref_date} ({_detect_regime_cached(ref_date)})")
+        return df.iloc[0:0]
     inst = _load_lhb_inst()
     if inst.empty:
         logger.warning("[ts_7AZ_96MA_flow_v2] no LHB data -> passthrough")

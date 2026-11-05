@@ -43,7 +43,16 @@ REVIEW_OUTPUT = os.environ.get('REVIEW_ADJUSTMENTS_PATH', '/tmp/review_adjustmen
 
 
 def _run_review_and_write(target_date: str):
-    """Run daily review and write adjustments for the engine to consume."""
+    """Run daily review and write adjustments for the engine to consume.
+
+    REVIEW_DISABLE=1 skips the overlay entirely. The review's holding_days_mult shrinks the
+    regime max_hold until the book holds positions for a single day (log: "bull max_hold 1 →
+    1d"), which caps deployed capital near 30% of NAV no matter how large the tickets are —
+    and the overlay itself measured net-negative once its two bugs were fixed.
+    """
+    if os.getenv('REVIEW_DISABLE', '').lower() in ('1', 'true', 'yes'):
+        logger.info("[review] REVIEW_DISABLE set — skipping the post-market overlay")
+        return
     try:
         from backtest.strategies.post_market_review import get_reviewer
         reviewer = get_reviewer()

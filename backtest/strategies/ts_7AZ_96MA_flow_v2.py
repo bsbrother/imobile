@@ -101,6 +101,18 @@ BEAR_MAX_POS = int(os.getenv('BEAR_MAX_POS', '8'))  # default 8 (v1 had no cap b
 # cost that strategy nothing while this one lost 11%.
 FLOW_SKIP_REGIMES = {r.strip().lower() for r in os.getenv('FLOW_SKIP_REGIMES', '').split(',') if r.strip()}
 
+# ── FAILED-MOMENTUM GATE: skip picks already broken below their own 20-day high ──
+# Measured on the +65.11% size4 run's 450 round trips (2026-01..10, see
+# docs/strategies/failed-momentum-gate.md): entries taken within 5% of the name's 20-day
+# high realised +¥1,032,241 over 289 trades (win 53%, mean +2.84%); entries taken 5% or
+# more below that high realised -¥610,696 over 161 (win 27%, mean -1.9%). The gate helps
+# in ALL ten months, including the three losing ones: Mar -56.9k -> +26.9k, Sep -41.2k
+# -> +24.1k, Oct -156.3k -> -47.2k.
+# Unlike the LHB ranks this is a continuation test: the book makes its money in names that
+# are still holding up, and bleeds in names whose momentum has already failed.
+# Value is the allowed % below the 20-day high; 0 / unset = off (shipped behaviour).
+FLOW_MAX_DD20 = float(os.getenv('FLOW_MAX_DD20', '0') or 0)
+
 # ── V2.1 LEVER 1: extension cap (env-gated, default OFF = baseline) ────
 # Evidence (2026-09 backtest analysis, 1351 picks): picks that had ALREADY run
 # >100% in the prior 60 trading days carry a 19.3% chance of -15% within 10
@@ -370,6 +382,37 @@ def _trend_metrics(ts_code: str, ref_date: str):
         out = (None, None)
     _metrics_cache[key] = out
     return out
+
+
+_failed_momentum_cache = {}
+
+
+def _dd20_pct(ts_code: str, ref_date: str):
+    """How far the close sits below its own 20-session closing high, in percent.
+
+    <= 0 means at or below that high; -5 means 5% below it. Lookahead-safe: the OHLCV
+    frame is truncated at ref_date before the window is taken. Returns None when there is
+    not enough history, which the gate treats as neutral (keep the pick).
+    """
+    key = (ts_code, ref_date)
+    if key in _failed_momentum_cache:
+        return _failed_momentum_cache[key]
+    val = None
+    try:
+        start = get_trading_days_before(ref_date, 60)
+        df = data_provider.get_ohlcv_data(ts_code, start, ref_date)
+        if df is not None and len(df):
+            df = df.sort_values('trade_date').reset_index(drop=True)
+            df = df[df['trade_date'] <= ref_date]
+            c = [float(x) for x in df['close'].astype(float)]
+            if len(c) >= 20:
+                hi = max(c[-20:])
+                if hi > 0:
+                    val = (c[-1] / hi - 1) * 100
+    except Exception:
+        val = None
+    _failed_momentum_cache[key] = val
+    return val
 
 
 _lhb_start = None      # earliest 上榜日期 in the cache (YYYYMMDD int)
@@ -661,6 +704,24 @@ def _apply_flow_filter_v2(df: pd.DataFrame, ref_date: str) -> pd.DataFrame:
             f"[ts_7AZ_96MA_flow_v2] regime={regime} screened {screened}/{len(rows)} "
             f"with inst net-SELL < {screen_neg/1e6:.0f}M"
         )
+
+    # ── FAILED-MOMENTUM GATE: reject picks already broken below their 20-day high ──
+    # A pick that is 5%+ off its own 20-day high has already failed the continuation the
+    # book is paid for; on the 2026 size4 run those trades lost money in every regime.
+    if FLOW_MAX_DD20 > 0 and kept:
+        before = len(kept)
+        _alive = []
+        for r in kept:
+            dd = _dd20_pct(str(r['row']['ts_code']), ref_date)
+            if dd is not None and dd < -FLOW_MAX_DD20:
+                continue
+            _alive.append(r)
+        kept = _alive
+        if before != len(kept):
+            logger.info(
+                f"[ts_7AZ_96MA_flow_v2] DD20 gate (< -{FLOW_MAX_DD20:.0f}% vs 20d high) "
+                f"regime={regime}: {before} -> {len(kept)}"
+            )
 
     # ── V2.1 LEVER 1: extension cap ────────────────────────────────────
     # NOTE (2026-09-12): the original regime gate (default 'volatile,bear')

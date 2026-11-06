@@ -36,9 +36,28 @@ the same time — 431 round trips instead of 450, +¥672,923 realised instead of
 
 All three losing months improve. April and July pay for it: April was the strongest month in the
 book precisely because it bought names recovering from drawdowns, which is exactly what the gate
-refuses. October is still the worst month — a 17/17 bear tape where a one-session hold cannot
-dodge a gap-down open; the bear gate (`FLOW_SKIP_REGIMES=bear`, default off) is the remaining
-lever there.
+refuses.
+
+### October is still the hole — and the bear gate is not the answer
+
+October ended −10.25 % on 7 round trips, every one a loser, −¥140,672 realised. That is not a
+selection failure you can fix by sizing or stopping: a one-session hold cannot dodge a gap-down
+open, and `EARLY_CUT_DROP` fires on the close of a day that is already −10 %.
+
+The obvious lever, `FLOW_SKIP_REGIMES=bear`, was checked against this run's own trades and does
+not pay any more:
+
+| sessions | trades | realised |
+|---|---:|---:|
+| bear, October | 7 | **−¥140,672** |
+| bear, June–September | 62 | **+¥225,640** |
+
+Net bear-regime P&L is +¥84,968 over 69 trades, i.e. **positive**. Blanket-skipping bear entries
+would have removed October's loss and about ¥226k of profit from the other bear months. The gate
+was a useful crutch before the momentum filter existed (it took size4 from −24.33 % to −12.89 %
+drawdown); with the momentum filter in place the bear tape no longer carries the same names, and
+the crutch costs money. Left default-off, and the October problem is recorded as open rather than
+"fixed" by a rule that only looks good in one month.
 
 ## Why the gate exists
 

@@ -89,5 +89,14 @@ FLOW_MAX_DD20=5        # skip a pick more than 5% below its own 20-day closing h
 ## Verdict
 
 Gate ON above 5 % below the 20-day high; keep the bear gate as a separate, still-default-off knob
-for the bear-tape half of the problem. The backtest arms that confirm the NAV effect are recorded
-in the report's Revision 6 section.
+for the bear-tape half of the problem.
+
+Confirmed by a full run, not just the study: `ts_7AZ_96MA_flow_review_dd20` (size4 + the gate)
+returns **+107.12 % / −14.83 % maxDD** over 2026-01-01 → 10-31 against +65.11 % / −24.33 % for
+size4 alone — +42.0 pp of return and 9.5 pp less drawdown, 431 round trips instead of 450.
+
+The study over-credited the gate in two places and the run says so: it predicted March flipping
+from −¥56.9k to +¥26.9k (the run delivered −¥38.8k realised, still better than −¥56.9k) because
+blocking names changes which names are picked, not just which trades are removed; and April, the
+gate's worst month, fell from +25.9 % to +11.4 % of NAV. Report the run, not the estimate.
+

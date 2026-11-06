@@ -2,6 +2,48 @@
 
 Key changes and milestones in iMobile development.
 
+## 2026-11 (ts_7AZ_96MA_flow_review_dd20 — +107.12 % and a smaller drawdown: the failed-momentum gate)
+
+The flow book's three losing months of 2026 did not share a cause. October was a 17/17 bear tape
+it kept buying into; March had **no bear session at all** and lost because individual momentum
+names broke while the index looked fine; September was mostly bear with 16 expired-exit trades at
+-¥60.8k. A regime label cannot see the March case, so the fix had to be about the name, not the tape.
+
+Rejected on the way there, each measured on the run's own 450 round trips:
+
+- **hard stop-loss** 2.5-6 %: -¥38k to -¥96k at every level. It rescues ¥97k of early-cut losses
+  and amputates far more from the right tail.
+- **index tape filter** (CSI300 5-day return < 0): removes ¥115k of losses, but almost all of it is
+  October, and it cuts big April/May/July winners; the 10-day version is worse than doing nothing.
+- **PE/PB/DYR screen**: already rejected earlier on the same book.
+
+What survived is the name's own distance from its 20-day closing high. Entries within 5 % of it:
+289 trades, +¥1,032,241 (mean +2.84 %, win 53 %). Entries 5 %+ below it: 161 trades, -¥610,696
+(mean -1.9 %, win 27 %). The book is paid for continuation and bleeds on broken names.
+
+Shipped as `ts_7AZ_96MA_flow_review_dd20` (the successor to `_size4`), which pins
+`FLOW_SIZE_SLOTS=4` and `FLOW_MAX_DD20=5` and delegates the rest of the pipeline unchanged:
+
+| run | return | maxDD | deployed | final ¥ |
+|---|---|---|---|---|
+| flow_review (regime fixed) | +40.55 % | -20.16 % | 29.3 % | 843,301 |
+| ..._size4 | +65.11 % | -24.33 % | 31.7 % | 990,666 |
+| **..._dd20** | **+107.12 %** | **-14.83 %** | 29.2 % | **1,242,693** |
+
+Every losing month improves (Mar -8.63 % -> -4.26 %, Sep -5.17 % -> -2.37 %, Oct -13.77 % ->
+-10.25 %); April (-14.5 pp) and July (-5.2 pp) pay for it, because April's edge was buying names
+recovering from drawdowns. October remains the worst month: a one-session hold cannot dodge a
+gap-down open, and the bear gate (default off) is the remaining lever.
+
+New: `backtest/strategies/ts_7AZ_96MA_flow_review_dd20.py`, `FLOW_MAX_DD20` inside
+`_apply_flow_filter_v2`, `tests/test_flow_dd20_gate.py` + `test_flow_review_dd20.py`, and the
+study tooling (`trading_test/exit_reason_breakdown.py`, `stop_study.py`, `tape_study.py`,
+`extension_study.py`, `dd20_sweep.py`, `monthly_nav.py`).
+
+Also fixed a self-inflicted trap: `.env` may not carry `FLOW_SIZE_SLOTS` inside a strategy
+section. strategy_env deletes a key that only lives in another strategy's section, so the first
+restoration arm silently ran at the 12-slot cap (+40.55 % instead of +65.11 %).
+
 ## 2026-11 (ts_7AZ_96MA_flow_review_size4 — the cash-drag fix, shipped as its own strategy)
 
 The flow pipeline funds 2-3 names per session against a 12-slot cap and holds each one session, so

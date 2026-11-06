@@ -50,6 +50,6 @@ run_arm () {   # $1 tag  $2 dest  $3 extra env
 }
 
 RESULTS=backtest/results
-run_arm size4 "$RESULTS/${START}_${END}_${SRC}_size4" "FLOW_SIZE_SLOTS=4"
-run_arm dd20_5 "$RESULTS/${START}_${END}_${SRC}_size4_dd20_5" "FLOW_SIZE_SLOTS=4 FLOW_MAX_DD20=5"
+[ "${SKIP_DD20_ONLY:-0}" = "1" ] || run_arm dd20_5 "$RESULTS/${START}_${END}_${SRC}_size4_dd20_5" "FLOW_SIZE_SLOTS=4 FLOW_MAX_DD20=5"
+run_arm dd20_5_bear "$RESULTS/${START}_${END}_${SRC}_size4_dd20_5_bear" "FLOW_SIZE_SLOTS=4 FLOW_MAX_DD20=5 FLOW_SKIP_REGIMES=bear"
 echo "[$(date -u +%H:%M:%S)] done" | tee -a "$LOG"

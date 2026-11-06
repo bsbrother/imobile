@@ -28,10 +28,24 @@ def test_review_overlay_applies_to_the_variant():
     assert f"'{NAME}'" in src.split('_review_src in (')[1].split(')')[0]
 
 
-def test_env_section_carries_the_knob():
+def test_sizing_knob_is_not_section_scoped():
+    """A section-scoped FLOW_SIZE_SLOTS is a trap, not a convenience.
+
+    strategy_env.apply_strategy_env() deletes any key that only lives inside ANOTHER strategy's
+    section, so writing `FLOW_SIZE_SLOTS=4` under this section silently neutralises
+    `env FLOW_SIZE_SLOTS=4 python backtest/engine.py ... ts_7AZ_96MA_flow_review` — every A/B arm
+    would run at the position cap. Measured once the hard way: +40.55 % instead of +65.11 %.
+    The script pins the value with setdefault; the section must stay clean.
+    """
     from backtest.utils.strategy_env import parse_env
     sections, _ = parse_env(os.path.join(ROOT, '.env'))
-    assert sections[NAME]['FLOW_SIZE_SLOTS'] == '4'
+    assert 'FLOW_SIZE_SLOTS' not in sections.get(NAME, {})
+
+    # and the override must survive a run of the PARENT strategy
+    from backtest.utils.strategy_env import apply_strategy_env
+    env = {'FLOW_SIZE_SLOTS': '4'}
+    apply_strategy_env('ts_7AZ_96MA_flow_review', environ=env)
+    assert env.get('FLOW_SIZE_SLOTS') == '4'
 
 
 def test_import_pins_four_and_an_explicit_value_wins():

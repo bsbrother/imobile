@@ -72,8 +72,13 @@ def _detect_market_regime_cached(date: str) -> dict:
 # Off by default so every measured baseline stays reproducible. When set, it flips the four
 # assumptions that inflated the backtest: a fill at the open whatever the limit was, no slippage,
 # a placeholder commission rate, and no penalty for being filled into a gap.
-if os.getenv("EXEC_REALISM", "").strip().lower() in ("1", "true", "yes", "on"):
-    os.environ["BUY_OPEN_PRICE"] = "0"  # .env ships "true"; realism wins over it
+# `EXEC_REALISM=1`     limit-order fills (no chase) + real costs
+# `EXEC_REALISM=costs` real costs only, keeping the shipped fill-at-open behaviour, so the two
+#                      effects can be attributed separately
+_EXEC_MODE = os.getenv("EXEC_REALISM", "").strip().lower()
+if _EXEC_MODE in ("1", "true", "yes", "on", "costs", "cost-only"):
+    if _EXEC_MODE != "costs" and _EXEC_MODE != "cost-only":
+        os.environ["BUY_OPEN_PRICE"] = "0"  # .env ships "true"; realism wins over it
     os.environ.setdefault("COMMISSION_RATE", "0.00025")   # ~0.025% retail, min 5 yuan
     os.environ.setdefault("BUY_SLIPPAGE_PCT", "0.0015")   # 0.15% each way
     os.environ.setdefault("SELL_SLIPPAGE_PCT", "0.0015")
@@ -2153,17 +2158,21 @@ class OrderAnalyzer:
             prev_close=prev_close
         )
         if success:
+            # Report the price actually paid: execute_buy_order adds BUY_SLIPPAGE to the fill it
+            # books, so the report must not show the pre-slippage price or the day's P&L would
+            # disagree with the ledger.
+            _paid = round(buy_fill_price * (1.0 + BUY_SLIPPAGE), 4) if BUY_SLIPPAGE else buy_fill_price
             return {
                 'executed': True,
                 'action': 'buy',
-                'buy_fill_price': buy_fill_price,
+                'buy_fill_price': _paid,
                 'exit_price': close_price,
                 'exit_reason': 'held_t1',
                 'quantity': quantity,
-                'cost_basis': buy_fill_price * quantity,
+                'cost_basis': _paid * quantity,
                 'exit_value': close_price * quantity,
-                'pnl': (close_price - buy_fill_price) * quantity,
-                'pnl_pct': ((close_price - buy_fill_price) / buy_fill_price) * 100,
+                'pnl': (close_price - _paid) * quantity,
+                'pnl_pct': ((close_price - _paid) / _paid) * 100,
                 't1_restriction': True,
                 'purchase_date': date,
                 'market_summary': {

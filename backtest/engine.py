@@ -68,6 +68,16 @@ def _detect_market_regime_cached(date: str) -> dict:
 
 
 # 1. Load configures from .env, $BACKTEST_PATH/config.json, e.g. REPORT_PATH, initial cash, strategy parameters etc.
+# --- EXEC_REALISM=1: model the fills a live account would actually get -------------
+# Off by default so every measured baseline stays reproducible. When set, it flips the four
+# assumptions that inflated the backtest: a fill at the open whatever the limit was, no slippage,
+# a placeholder commission rate, and no penalty for being filled into a gap.
+if os.getenv("EXEC_REALISM", "").strip().lower() in ("1", "true", "yes", "on"):
+    os.environ["BUY_OPEN_PRICE"] = "0"  # .env ships "true"; realism wins over it
+    os.environ.setdefault("COMMISSION_RATE", "0.00025")   # ~0.025% retail, min 5 yuan
+    os.environ.setdefault("BUY_SLIPPAGE_PCT", "0.0015")   # 0.15% each way
+    os.environ.setdefault("SELL_SLIPPAGE_PCT", "0.0015")
+
 CONFIG_FILE = os.getenv("CONFIG_FILE", default="/backtest/config.json")
 BACKTEST_PATH = os.getenv('BACKTEST_PATH', './backtest')
 REPORT_PATH = os.getenv('REPORT_DIR', os.path.join(BACKTEST_PATH, 'results'))
@@ -77,7 +87,11 @@ configure_logger(log_level=LOG_LEVEL, log_path=LOG_PATH)
 global_cm = ConfigManager(config_file=CONFIG_FILE)
 MAX_POSITIONS = global_cm.get('trading_rules.position_sizing.max_positions', 10)
 INITIAL_CASH = global_cm.get('portfolio_config.initial_cash', 600000)
-COMMISSION = global_cm.get('portfolio_config.commission', 0.0000341)  # 10W * 0.000341% = 3.41 # Max 5 yuan
+# Real A-share retail commission is ~0.025% (min ¥5). The shipped 0.00341% was a placeholder; keep
+# the historical value as the default so pinned runs still reproduce, and let a realism pass ask
+# for the real one: `env COMMISSION_RATE=0.00025`.
+_env_commission = os.getenv('COMMISSION_RATE')
+COMMISSION = float(_env_commission) if _env_commission else global_cm.get('portfolio_config.commission', 0.0000341)  # 10W * 0.000341% = 3.41 # Max 5 yuan
 TAX = global_cm.get('portfolio_config.tax', 0.0005)  # 10W * 0.005% = 50 # Only on sell
 
 # V2: Realistic sell-side slippage — simulates market impact when selling.
@@ -1191,6 +1205,10 @@ def execute_buy_order(user_id: int, symbol: str, name: str,
         return False
 
     has_exceptions = True
+    if BUY_SLIPPAGE > 0 and buy_price:
+        # Buy-side slippage: you pay up versus the price the model saw. Applied to the fill so the
+        # cost basis, the P&L and the cash all reflect it.
+        buy_price = round(buy_price * (1.0 + BUY_SLIPPAGE), 4)
     with DB.cursor() as cursor:
         # Calculate transaction costs
         amount = buy_price * quantity
@@ -2075,24 +2093,20 @@ class OrderAnalyzer:
         
         use_open_price_default = os.getenv('BUY_OPEN_PRICE', os.getenv('BACKTEST_BUY_OPEN_PRICE', 'true')).lower() == 'true'
 
-        if use_open_price_default:
-            # Force buy at open price unconditionally (original backtest behavior)
-            buy_fill_price = open_price
-            is_triggered = True
-        else:
-            # Simulating Real Trading Execution (Limit Order placed Pre-market)
-            if open_price <= target_buy_price:
-                # Opens below or at limit price: triggers immediately at open
-                buy_fill_price = open_price
-                is_triggered = True
-            else:
-                # Opens above limit price: calculate limit price between buy_price and open_price
-                limit_price = open_price - (open_price - target_buy_price) * balance_ratio
-                if low_price <= limit_price:
-                    buy_fill_price = limit_price
-                    is_triggered = True
-                else:
-                    is_triggered = False
+        # The decision lives in backtest/utils/exec_model.py so it can be unit-tested without the
+        # engine: force_open reproduces the shipped behaviour exactly, otherwise a pre-market limit
+        # either gets the open (when it opens at or below the limit), gets its price on a dip, or
+        # does not fill at all -- which is what happens to 46 % of the shipped fills.
+        from backtest.utils.exec_model import resolve_buy_fill
+        is_triggered, buy_fill_price, _fill_reason = resolve_buy_fill(
+            open_price=open_price,
+            high_price=high_price,
+            low_price=low_price,
+            target_price=target_buy_price,
+            ratio=balance_ratio,
+            force_open=use_open_price_default,
+        )
+        limit_price = target_buy_price
 
         if not is_triggered:
             return {

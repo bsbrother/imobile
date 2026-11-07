@@ -1,5 +1,11 @@
 # ts_7AZ_96MA_flow_review_dd20
 
+> **Read this first:** the +107.12 % below is a *fill-model* number. The shipped model books every
+> buy at the session open whatever limit the order carried, charges 0.00341 % commission and no
+> slippage. 198 of the 431 fills (46 %) printed above the order's own limit price. Re-run with
+> limit-order fills and real costs the same selection returns **−8.07 %** (maxDD −25.10 %, 228
+> fills from 622 attempts). See `docs/strategies/execution-realism.md` before quoting the 107 %.
+
 The flow-review book with two pins, both measured, nothing forked:
 
 ```

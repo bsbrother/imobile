@@ -13,7 +13,27 @@ make. This page measures what happens when they are removed — nothing about se
 3. **Commission 0.00341 %** (a placeholder; real retail is ~0.025 %, minimum ¥5). Stamp duty
    0.05 % on sells was already modelled, T+1 too, and limit-up opens were already refused.
 
-## The realistic run
+## The three arms, one selection
+
+| arm | fills | return | maxDD | final ¥ | what it assumes |
+|---|---:|---:|---:|---:|---|
+| nominal | 431/470 | **+107.12 %** | −14.83 % | 1,242,693 | open always fills, no costs |
+| `EXEC_REALISM=costs` | 410/450 | **+34.33 %** | −19.93 % | 805,968 | you chase the open, pay 0.025 % + 0.15 %/side + stamp |
+| `EXEC_REALISM=1` | 228/622 | **−8.07 %** | −25.10 % | 551,551 | a pre-market limit at the picker's price |
+
+So the 107 % splits into two independent gifts:
+
+- **Costs cost 73 pp** (+107.12 % → +34.33 %) at 183x annual turnover. This one is simply paid by
+  anyone who trades the book, whatever the fill.
+- **The fill assumption costs another 42 pp** (+34.33 % → −8.07 %). 224 of the 394 rejections are
+  "price low did not reach limit": the names gap above the limit and never come back. The book's
+  edge *is* buying the gapping open, so a limit order at the picker's price cannot collect it.
+
+Neither is 107 %. What is actually available is roughly **+34 % with a −20 % drawdown**, and only
+if execution can reliably buy a gapping open at 09:30 (market-on-open style), which a retail
+account cannot count on for the 20 %-band names this book prefers.
+
+## The realistic run (limit fills)
 
 ```
 env FLOW_SIZE_SLOTS=4 FLOW_MAX_DD20=5 EXEC_REALISM=1 python backtest/engine.py \
@@ -44,26 +64,25 @@ Mar  -4.26 -> -8.51      Jul  -0.88 ->  -8.17
 Apr +11.42 -> -17.49     Aug +10.90 ->  +1.74
 ```
 
-## What this means
+## Why it collapses
 
-The 107 % is not "the strategy makes 107 % and costs take a bite". The edge *is* the fill: the
-book buys continuation right at the open and is paid for it. Take the chase away and the same
-selection loses money — the losers still get bought (they did not gap), the winners are the ones
-you cannot get filled on.
+Two independent effects, measured separately:
 
-Costs alone are ~15 pp of the number at this turnover (183x capital per year, ¥110M of notional on
-a ¥600k account, 0.15 %/side + 0.025 % commission + 0.05 % stamp ≈ 0.4 % per round trip).
+1. **Costs** — 183x capital turnover (¥110 M traded on a ¥600k account) at ~0.33 % a round trip.
+   Charging only the costs, keeping the open fills, takes +107.12 % to +34.33 %.
+2. **Fill selection** — the open-fill assumption buys the gap-ups, and the gap-ups are the winners.
+   224 of the realistic arm's 394 rejections are "price low did not reach limit". A limit order at
+   the picker's price cannot get into the trades that make the money, and does get into the ones
+   that do not gap. That takes +34.33 % to −8.07 %.
 
-So there are two honest statements, and they answer different questions:
+Both are real for a retail account. What is left, if execution can reliably buy a gapping open at
+09:30, is about **+34 % with a −20 % drawdown** — not 107 %. If it cannot, the answer is negative.
 
-- **If you chase the open** (market order at 09:30, real costs) the strategy is still directionally
-  the same book, and the achievable number is the "costs-only" arm — see below.
-- **If you trade it the way a pre-market limit order actually works** (limit at the picker's
-  target, ~prev close + 3 %), you cannot get into most of the trades that make the money, and the
-  result is negative.
-
-Neither is 107 %. The strategy needs either a lower-turnover design or an execution that can
-reliably buy a gapping open — and the second is not something a retail account can count on.
+The path to a tradable version is not a better fill model, it is **less turnover**: fewer entries
+(raise the pick threshold), longer holds (the one-session clock is the main cost driver: 183x
+capital means the average position turns over every two sessions), and sizes that do not need the
+top of the book. Every 0.1 % of round-trip friction at this turnover costs ~8–9 pp of annual
+return, so a design that trades 3x less keeps ~50 pp of the same edge.
 
 ## Reproducing
 

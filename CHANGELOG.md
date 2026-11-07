@@ -35,6 +35,12 @@ Every losing month improves (Mar -8.63 % -> -4.26 %, Sep -5.17 % -> -2.37 %, Oct
 recovering from drawdowns. October remains the worst month: a one-session hold cannot dodge a
 gap-down open, and the bear gate (default off) is the remaining lever.
 
+**The validated config is now the default.** `engine.STRATEGY_PINS` pins `FLOW_SIZE_SLOTS=4` and
+`FLOW_MAX_DD20=5` for `ts_7AZ_96MA_flow_review` (and `FLOW_MAX_DD20=0` for the `_size4` variant),
+applied with `setdefault` in the engine process — where `cli._slot_notional` reads them — so a bare
+run of the plain strategy name reproduces the +107.12 % book and `env FLOW_MAX_DD20=0
+FLOW_SIZE_SLOTS=12` still reverts to the old +40.55 % one for an A/B.
+
 New: `backtest/strategies/ts_7AZ_96MA_flow_review_dd20.py`, `FLOW_MAX_DD20` inside
 `_apply_flow_filter_v2`, `tests/test_flow_dd20_gate.py` + `test_flow_review_dd20.py`, and the
 study tooling (`trading_test/exit_reason_breakdown.py`, `stop_study.py`, `tape_study.py`,

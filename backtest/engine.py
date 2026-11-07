@@ -289,6 +289,32 @@ _STRATEGY_SCRIPTS = {
 }
 
 
+# ── Per-strategy runtime pins ──────────────────────────────────────────────────
+# Knobs that define what a strategy IS, applied with setdefault at run start so a bare
+# `python backtest/engine.py ... ts_7AZ_96MA_flow_review` reproduces the validated run, while
+# `env FLOW_SIZE_SLOTS=12`-style overrides still win for experiments.
+#
+# They live here rather than in the .env sections because a key that appears only inside one
+# section is DELETED from the environment when a different strategy runs
+# (strategy_env.apply_strategy_env) — which silently turned every A/B arm back into the
+# default after the pins were moved into a section once.
+STRATEGY_PINS = {
+    # 2026-11: the shipped default IS the dd20 result (+107.12 %, maxDD -14.83 %).
+    'ts_7AZ_96MA_flow_review': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '5'},
+    'ts_7AZ_96MA_flow_review_size4': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '0'},
+    'ts_7AZ_96MA_flow_review_dd20': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '5'},
+}
+
+
+def apply_strategy_pins(src: str, environ=None) -> dict:
+    """Setdefault this strategy's pinned knobs. An explicit env value always wins."""
+    import os as _os
+    env = _os.environ if environ is None else environ
+    for key, value in STRATEGY_PINS.get(src, {}).items():
+        env.setdefault(key, value)
+    return dict(STRATEGY_PINS.get(src, {}))
+
+
 def pick_stocks_to_file(this_date: str, src: str = 'ts_7AZ_96MA_flow_review', backtest_search: bool = True, backtest_ai: bool = True) -> str:
     """
     Pick stocks and save to a file for a specific date.
@@ -3357,6 +3383,11 @@ Examples:
     os.environ[ENV_APPLIED_MARK] = src or '1'
     # Children re-read .env flat; tell them which keys this run deliberately removed.
     export_scoped_out(_scoped_out)
+    # Strategy identity knobs (sizing, gates) — setdefault, so an explicit env value wins.
+    _pinned = apply_strategy_pins(src)
+    if _pinned:
+        logger.info(f"Strategy pins [{src}]: " +
+                    ", ".join(f"{k}={os.environ.get(k)}" for k in _pinned))
     if _section_keys:
         _shown = ", ".join(
             f"{k}=<redacted>" if redact(k) else f"{k}={os.environ.get(k)}"

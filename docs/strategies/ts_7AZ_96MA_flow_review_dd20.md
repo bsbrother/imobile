@@ -83,7 +83,17 @@ Full write-up: `docs/strategies/failed-momentum-gate.md`.
 .venv/bin/python backtest/engine.py 20260101 20261031 ts_7AZ_96MA_flow_review_dd20 --no-search --no-ai
 ```
 
-`tests/test_flow_review_dd20.py` locks the wiring: registered in the strategy table, the argparse
-source list, the LHB coverage guard and the review allowlist; both knobs pinned with `setdefault`
-so `env FLOW_MAX_DD20=0` reverts to plain size4 without editing code; and neither knob may live
-inside a `.env` section (see the size4 page for what that trap cost).
+**This is now also what the plain strategy name does.** `engine.STRATEGY_PINS` pins
+`FLOW_SIZE_SLOTS=4` and `FLOW_MAX_DD20=5` for `ts_7AZ_96MA_flow_review` (the DEFAULT_STRATEGY), so
+a bare run reproduces this book; the separate `_dd20` script is kept as documentation and for
+explicit naming. Pins are applied with `setdefault`, so `env FLOW_MAX_DD20=0 FLOW_SIZE_SLOTS=12`
+still reproduces the old +40.55 % book for an A/B.
+
+They live in `engine.py` and not in a `.env` section on purpose — see the `.env` note: a key that
+lives only inside one strategy's section is deleted from the environment when a different
+strategy runs, which silently disabled every A/B override.
+
+`tests/test_strategy_pins.py` and `tests/test_flow_review_dd20.py` lock the wiring: registered in
+the strategy table, the argparse source list, the LHB coverage guard and the review allowlist;
+both knobs pinned with `setdefault`; other strategies untouched; no pin allowed inside a `.env`
+section.

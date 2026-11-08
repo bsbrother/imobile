@@ -295,6 +295,7 @@ _STRATEGY_SCRIPTS = {
     'ts_7AZ_96MA_flow_review_size4': ('backtest/strategies/ts_7AZ_96MA_flow_review_size4.py', []),
     'ts_7AZ_96MA_flow_review_dd20': ('backtest/strategies/ts_7AZ_96MA_flow_review_dd20.py', []),
     'ts_7AZ_96MA_flow_hold': ('backtest/strategies/ts_7AZ_96MA_flow_hold.py', []),
+    'ts_7AZ_96MA_flow_hold_trade': ('backtest/strategies/ts_7AZ_96MA_flow_hold_trade.py', []),
     'ts_7AZ_96MA_flow_review_longterm': ('backtest/strategies/ts_7AZ_96MA_flow_review_longterm.py', []),
     'ts_daily':         ('backtest/strategies/ts_daily.py', []),
     'ts_7AZ':           ('backtest/strategies/ts_7AZ.py', ['ts_7AZ']),
@@ -330,6 +331,15 @@ STRATEGY_PINS = {
                               'EARLY_CUT_GAP_PCT': '-99', 'STAGNATION_CUT_LIMIT': '-99',
                               'ER_EXIT_ENABLED': 'false', 'SL_ENABLED': 'false',
                               'TRAILING_STOP_ENABLED': 'false', 'HOLD_SL_ADAPT': 'false'},
+    # The tradable overlay: same picks, same clock, sized to the tape instead of to the fantasy.
+    # +28.05 % / -20.66 % at 0.50 %/side (README-style ladder in docs/strategies/ts_7AZ_96MA_flow_hold.md).
+    'ts_7AZ_96MA_flow_hold_trade': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_POS_PCT': '0.25',
+                                    'FLOW_MAX_DD20': '5', 'FLOW_SKIP_REGIMES': 'bear',
+                                    'FLOW_MIN_ADV': '5000000', 'FLOW_MAX_ADV_PCT': '0.05',
+                                    'FLOW_MAX_HOLD_DAYS': '5', 'EARLY_CUT_CLOSE_PCT': '-99',
+                                    'EARLY_CUT_GAP_PCT': '-99', 'STAGNATION_CUT_LIMIT': '-99',
+                                    'ER_EXIT_ENABLED': 'false', 'SL_ENABLED': 'false',
+                                    'TRAILING_STOP_ENABLED': 'false', 'HOLD_SL_ADAPT': 'false'},
 }
 
 
@@ -3052,7 +3062,7 @@ def pick_orders_trading(start_date: Optional[str]=None, end_date: Optional[str]=
     # LHB_COVERAGE_GUARD=warn|off relaxes it.
     if start_date and end_date and src in (
         'ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_size4',
-        'ts_7AZ_96MA_flow_review_dd20', 'ts_7AZ_96MA_flow_hold',
+        'ts_7AZ_96MA_flow_review_dd20', 'ts_7AZ_96MA_flow_hold', 'ts_7AZ_96MA_flow_hold_trade',
         'ts_7AZ_96MA_flow_v2', 'ts_7AZ_96MA_flow',
     ):
         from backtest.strategies.ts_7AZ_96MA_flow_v2 import check_lhb_coverage
@@ -3276,7 +3286,7 @@ def pick_orders_trading(start_date: Optional[str]=None, end_date: Optional[str]=
         # is resolved above from the same schedule that picks tonight's arm.
         _review_src = _switch_delegate or src
         if _review_src in ('ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_size4',
-                           'ts_7AZ_96MA_flow_review_dd20', 'ts_7AZ_96MA_flow_hold',
+                           'ts_7AZ_96MA_flow_review_dd20', 'ts_7AZ_96MA_flow_hold', 'ts_7AZ_96MA_flow_hold_trade',
                            'ts_7AZ_96MA_flow_review_longterm',
                            'ts_switch_by_regime', 'ts_flow_turning') \
                 and os.path.exists(_review_path):
@@ -3362,7 +3372,7 @@ def pick_orders_trading(start_date: Optional[str]=None, end_date: Optional[str]=
 
 if __name__ == '__main__':
     _valid_sources = ['ts_go', 'ts_daily',
-                      'ts_longup', 'ts_hma', 'ts_96MA', 'ts_7AZ_96MA', 'ts_7AZ_96MA_flow', 'ts_7AZ_96MA_flow_v2', 'ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_size4', 'ts_7AZ_96MA_flow_review_dd20', 'ts_7AZ_96MA_flow_hold', 'ts_7AZ_96MA_flow_review_longterm', 'ts_7AZ', 'ts_7AZ_grok', 'ts_ao_er', 'ts_multi_swing_defensive', 'ts_multi_skills',
+                      'ts_longup', 'ts_hma', 'ts_96MA', 'ts_7AZ_96MA', 'ts_7AZ_96MA_flow', 'ts_7AZ_96MA_flow_v2', 'ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_size4', 'ts_7AZ_96MA_flow_review_dd20', 'ts_7AZ_96MA_flow_hold', 'ts_7AZ_96MA_flow_hold_trade', 'ts_7AZ_96MA_flow_review_longterm', 'ts_7AZ', 'ts_7AZ_grok', 'ts_ao_er', 'ts_multi_swing_defensive', 'ts_multi_skills',
  'ts_switch_by_regime', 'ts_turning_point', 'ts_flow_turning', 'ts_switch_momentum']
 
     parser = argparse.ArgumentParser(

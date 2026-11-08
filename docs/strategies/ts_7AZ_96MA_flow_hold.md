@@ -106,7 +106,38 @@ has a −5.9 % average worst excursion, so an 8 % stop sits inside the normal no
 winners at the bottom of it. Same lesson as the earlier one-session stop study (2.5–6 % stops cost
 ¥38k–96k): on these names, protective stops buy drawdown you did not ask for with return you did.
 
-**Verdict on the 90 % goal: not reachable this way.** Friction was never the binding constraint at
+### Concentration ladder (hold5 + bear gate, caps raised with the slots)
+
+| arm | book | return | maxDD | final ¥ | trips |
+|---|---|---:|---:|---:|---:|
+| `hold5_bear` | 4 × ~¥150k | +53.16 % | −21.26 % | 918,950 | 194 |
+| `hold5_bear_c3` | 3 × ~¥200k | +57.43 % | −25.27 % | 944,570 | 177 |
+| `hold5_bear_c2` | 2 × ~¥300k | **+110.60 %** | **−26.61 %** | 1,263,575 | 157 |
+
+Monthly, hold5_bear_c2:
+
+```
+Jan +24.0  Feb +11.3  Mar -2.3   Apr +30.9  May +21.1
+Jun +21.5  Jul -4.3   Aug -5.1   Sep -12.9  Oct +2.6
+```
+
+Two names reaches the target and does not pay for it in drawdown (−26.61 % vs hold5's −27.66 %,
+peak-to-trough on 2026-09-29): with two positions the book spends more time in cash between
+clocks, so the concentration risk and the idle risk cancel.
+
+**This is not new alpha, and it is not free.** Three honest caveats:
+
+1. It is leverage in all but name. Same picks, same exits, ~2× the capital per name. Saying "the
+   strategy makes 110 %" would be false; the strategy makes ~53 % at 4 slots and the rest is size.
+2. The fill assumption is the weakest link and it gets weaker with size. This arm assumes the open
+   always fills, with 0.15 %/side slippage. At ¥300k tickets on 20 %-band ChiNext/STAR names that
+   is a much bigger ask than at ¥150k — the one-session book lost 42 points to exactly this
+   assumption at 25 % weight. `trading_test/run_flow_2026_c2strict.sh` re-prices the arm with
+   strict limit orders; treat the number above as the ceiling until that lands.
+3. Two positions means one bad name is half the book. The −26.61 % drawdown is a *backtest* peak
+   to trough that happened to be gentle; it is not a risk budget you can count on repeating.
+
+**Verdict on the 90 % goal: reachable only by concentration, not by the holding period.** Friction was never the binding constraint at
 this size — removing 78 % of it bought 8 points of return, not 55. The binding constraint is gross
 edge per trade, which is ~1.0–1.4 % of notional regardless of how long the trade is held; the
 forward curve's +1.7 % at day 5 was measured on the *best* fills of the prior run and does not

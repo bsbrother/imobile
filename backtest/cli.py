@@ -735,6 +735,43 @@ def analyze_stocks_and_generate_orders(stocks_file: Optional[str] = None,
                             })
                             continue
 
+                    # Liquidity cap (opt-in, FLOW_MAX_ADV_PCT=0 is off): a ticket that is a large
+                    # fraction of the name's daily turnover cannot be filled at the open at the
+                    # price the backtest books, whatever the fill model claims. Cap it at that
+                    # fraction of the PREVIOUS session's turnover — `latest` is the last row up to
+                    # base_date, which is the same row the picker saw, so nothing from the target
+                    # session leaks in.
+                    _adv_pct = 0.0
+                    try:
+                        _adv_pct = float(os.getenv('FLOW_MAX_ADV_PCT') or 0)
+                    except ValueError:
+                        logger.warning(f"FLOW_MAX_ADV_PCT={os.getenv('FLOW_MAX_ADV_PCT')!r} is not a number — ignored")
+                    if _adv_pct > 0:
+                        _adv = latest.get('amount') if hasattr(latest, 'get') else None
+                        if not _adv:
+                            try:
+                                _adv = float(latest.get('volume', 0) or 0) * float(buy_price)
+                            except (TypeError, ValueError):
+                                _adv = 0.0
+                        _adv = float(_adv or 0.0)
+                        _cap_qty = (int(_adv * _adv_pct / buy_price) // min_qty) * min_qty if _adv > 0 else 0
+                        if _cap_qty < buy_quantity:
+                            logger.info(f"Liquidity cap {symbol}: qty {buy_quantity} -> {_cap_qty} "
+                                        f"(<= {_adv_pct:.0%} of ADV ¥{_adv:,.0f})")
+                            buy_quantity = _cap_qty
+                            if buy_quantity < min_qty:
+                                logger.info(f"Skip {symbol}: liquidity cap below MIN_QUANTITY "
+                                            f"(ADV ¥{_adv:,.0f}, max {_adv_pct:.0%})")
+                                skipped_buy_orders.append({
+                                    "symbol": symbol,
+                                    "name": latest.get('name', ''),
+                                    "buy_price": buy_price,
+                                    "remaining_cash": remaining_cash,
+                                    "skip_reason": "insufficient_liquidity",
+                                    "adv": round(_adv, 2)
+                                })
+                                continue
+
                 # Calculate expected metrics
                 potential_gain_pct = ((sell_take_profit - buy_price) / buy_price) * 100
                 potential_loss_pct = ((sell_stop_loss - buy_price) / buy_price) * 100

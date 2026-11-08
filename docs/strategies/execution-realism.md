@@ -84,6 +84,44 @@ capital means the average position turns over every two sessions), and sizes tha
 top of the book. Every 0.1 % of round-trip friction at this turnover costs ~8–9 pp of annual
 return, so a design that trades 3x less keeps ~50 pp of the same edge.
 
+## Turnover reduction — tried, refuted
+
+The natural fix for a book that pays ~0.43 % a round trip is to trade less. It does not work here,
+because the edge decays faster than the cost falls. Both arms keep the same selection
+(`FLOW_SIZE_SLOTS=4`, `FLOW_MAX_DD20=5`, `EXEC_REALISM=costs`) and change only how long the book
+holds and how many names it opens per session:
+
+| arm | buys | turnover | friction paid | realised | return | maxDD | exposure |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| hold 1, no cap (**baseline**) | 410 | ¥88.4 M | ~¥177k | +¥306k | **+34.33 %** | −19.93 % | 29.7 % |
+| hold 3, no cap | 375 | ¥74.9 M | ~¥150k | +¥194k | +18.22 % | −24.71 % | 26.2 % |
+| hold 3, ≤2 entries/day | 201 | ¥56.5 M | ~¥113k | +¥115k | +8.49 % | −22.32 % | 20.6 % |
+
+Per round trip, on ~¥108k tickets:
+
+```
+arm              gross/trip    friction/trip    net/trip
+hold 1             +1.18k          -432          +746
+hold 3             +0.92k          -400          +517
+hold 3 + cap 2     +1.13k          -562          +572
+```
+
+Cutting trades does not improve the net per trade — it just does fewer of them. Hold 3 gave up
+¥139k of gross P&L to save ¥27k of friction; the 2-entry cap gave up ¥255k of gross to save ¥64k.
+Exposure fell in step (29.7 → 26.2 → 20.6 %), so the arms are also not risk-reducing: maxDD got
+worse in both.
+
+The structural reason: this is a one-session continuation book. The average gross move it captures
+is ~1.1 %, the round trip costs ~0.43 %, so the net edge is ~0.66 % *per trade* and only exists if
+the exit happens on that first session. Holding a second day gives the move back (hold 3 loses
+16 pp); opening fewer names skips the same distribution of edges, best-first or not.
+
+**Where that leaves it:** breakeven is around 0.5 % of round-trip friction — i.e. roughly 0.2 %/side
+slippage plus fees. At 0.15 %/side the book keeps a thin positive net; at 0.3 %/side it is a loser;
+at 0.05 %/side it is a genuinely decent strategy (~+50 %-ish). Everything therefore hinges on fill
+quality, which is exactly the thing the backtest cannot model and which a 20 %-band retail order
+cannot control.
+
 ## Reproducing
 
 ```

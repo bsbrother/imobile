@@ -181,6 +181,23 @@ ones.
 `FLOW_MAX_ADV_PCT=0.05`, and **0.50 %/side** slippage (~3× the shipped assumption, matching 2–6 %
 participation).
 
+### The result at honest friction
+
+| c2 arm (2 names, bear gate) | friction | return | maxDD | final ¥ | buys |
+|---|---|---:|---:|---:|---:|
+| shipped model | 0.15 %/side | +110.60 % | −26.61 % | 1,263,575 | 157 |
+| ADV cap 2 % only | 0.15 %/side | +36.50 % | −22.36 % | 818,998 | 252 |
+| strict limits | limit at pick price | +23.52 % | −26.04 % | 741,123 | 116 |
+| liquidity gate + real cost | 0.50 %/side | **+17.11 %** | **−30.15 %** | 702,640 | 90 |
+
+Monthly (liquidity gate): Jan +22.8, Feb +7.5, Mar −10.0, Apr +20.0, May +5.7, Jun −2.7, Jul −9.9,
+Aug −3.7, Sep −7.7, Oct −0.2. It was +33.65 % at session 63; the back half gave all of it back.
+
+**93 points of the c2 result is friction this universe cannot support.** The edge per trip is ~2.8 %
+net of 0.43 %; raising round-trip cost to ~1.1 % (0.50 %/side + stamp) eats most of it, and the
+drawdown gets *worse* (−30.15 %), because the trades that survive a higher cost hurdle are not the
+trades that were making money — they are the ones that happened to be large.
+
 **Verdict on the 90 % goal: reachable only by concentration, not by the holding period.** Friction was never the binding constraint at
 this size — removing 78 % of it bought 8 points of return, not 55. The binding constraint is gross
 edge per trade, which is ~1.0–1.4 % of notional regardless of how long the trade is held; the

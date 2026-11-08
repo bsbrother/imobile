@@ -6,7 +6,10 @@
 # those turns a ¥300k order into a ¥300 one. The right instrument is a floor: skip the name if it
 # does not trade, then cap the ticket at a share of what it does trade.
 #
-#   FLOW_MIN_ADV=30000000     only names that turned over >= ¥30M the previous session
+#   FLOW_MIN_ADV=5000000      only names that turned over >= ¥5M the previous session
+#   *_SLIPPAGE_PCT=0.005      charge 0.50%/side instead of 0.15% — the strategy's universe
+#                             turns over ¥5-15M a day, so a ¥300k ticket is 2-6% of the tape
+#                             and cannot plausibly cost 0.15% to cross
 #   FLOW_MAX_ADV_PCT=0.05     ticket <= 5% of that turnover (>= ¥1.5M at the floor, so a ¥300k
 #                            ticket needs ~¥6M of turnover to be unconstrained)
 #   FLOW_SIZE_SLOTS=2         the concentration that reaches the target
@@ -24,10 +27,10 @@ rm -rf "$STAGE"; mkdir -p "$STAGE" logs
 if pgrep -f "[.]venv/bin/python backtest/engine.py" >/dev/null; then
   echo "[$(date -u +%H:%M:%S)] another engine is running — abort" | tee -a "$LOG"; exit 1
 fi
-echo "[$(date -u +%H:%M:%S)] start hold5_bear_c2_liq (min ADV 30M, cap 5%, 2 slots)" | tee -a "$LOG"
+echo "[$(date -u +%H:%M:%S)] start hold5_bear_c2_liq (min ADV 5M, cap 5%, 2 slots, 0.50%/side)" | tee -a "$LOG"
 env -u PYTHONPATH REPORT_DIR="$STAGE" EXEC_REALISM=costs FLOW_SKIP_REGIMES=bear \
     FLOW_SIZE_SLOTS=2 FLOW_MAX_POS_PCT=0.55 \
-    FLOW_MIN_ADV=30000000 FLOW_MAX_ADV_PCT=0.05 \
+    FLOW_MIN_ADV=5000000 FLOW_MAX_ADV_PCT=0.05 BUY_SLIPPAGE_PCT=0.005 SELL_SLIPPAGE_PCT=0.005 \
     REVIEW_ADJUSTMENTS_PATH="/tmp/review_adj_c2liq_${STAMP}.json" \
     REVIEW_OUTPUT="/tmp/review_adj_c2liq_${STAMP}.json" \
     TP_PANEL_CACHE_KEY="c2liq_${STAMP}" \

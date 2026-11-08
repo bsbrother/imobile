@@ -61,6 +61,37 @@ env EXEC_REALISM=costs FLOW_MAX_HOLD_DAYS=9 python backtest/engine.py 20260101 2
 
 `trading_test/run_flow_2026_holdstrategy.sh` runs both arms sequentially with staged report dirs.
 
-## Result
+## Result — 2026-01-01 → 2026-10-31, ¥600k, `EXEC_REALISM=costs`
 
-Pending — the two arms are running. Filled in when they finish.
+| arm | hold | trips | turnover | return | maxDD | final ¥ |
+|---|---:|---:|---:|---:|---:|---:|
+| `size4_dd20_costs` (one session) | 1 | 410 | ¥88.4M | +34.33 % | −19.93 % | 805,968 |
+| `flow_hold_hold5` | 5 | 212 | **¥19.8M** | **+42.18 %** | −27.66 % | 853,103 |
+| `flow_hold_hold9` | 9 | 129 | ¥11.5M | −9.24 % | −33.36 % | 544,532 |
+
+The thesis half-works. Turnover falls 78 %, friction with it, and the five-session book beats the
+one-session book by 8 points of return — but it gives back 8 points of drawdown, and nine sessions
+falls apart.
+
+Monthly, hold5:
+
+```
+Jan +6.18   Feb +17.83   Mar -10.97   Apr +19.15   May +14.70
+Jun +18.07  Jul -3.69    Aug -2.46    Sep -6.30    Oct -10.11
+```
+
+Every losing month is a bear-regime month, and a five-session hold is precisely the exit that
+cannot dodge a bear leg. hold9 loses more for the same reason with less diversification: it holds
+each name through an extra week of tape.
+
+Exits are now only the clock — 182 `ORDER_EXPIRED_BEFORE_SELL` and 30
+`STRICT_MAX_HOLD_CLOSE` in hold5, zero stop-outs, zero early cuts — so the book is exactly the
+"buy good names, wait five days" rule and nothing else.
+
+**Verdict on the 90 % goal: not reachable this way.** Friction was never the binding constraint at
+this size — removing 78 % of it bought 8 points of return, not 55. The binding constraint is gross
+edge per trade, which is ~1.0–1.4 % of notional regardless of how long the trade is held; the
+forward curve's +1.7 % at day 5 was measured on the *best* fills of the prior run and does not
+survive the portfolio's own entry prices. Getting to 90 % from here needs either more capital
+deployed per name (concentration: return and drawdown scale together) or a regime gate that skips
+the bear legs — `trading_test/run_flow_2026_holddef.sh` measures both.

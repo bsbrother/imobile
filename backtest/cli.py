@@ -542,8 +542,22 @@ def analyze_stocks_and_generate_orders(stocks_file: Optional[str] = None,
         # spent down inside the loop below, which would otherwise shrink later slots.
         sizing_cash_base = float(remaining_cash)
 
+        # Cap how many NEW positions one session may open. Turnover is the whole cost story at
+        # this holding period (410 round trips = ~0.33% each = 24% of capital a year), and the
+        # number of entries per day is the only lever that does not touch the entry signal.
+        # 0/unset keeps the shipped behaviour.
+        try:
+            _max_new_per_day = int(os.getenv('FLOW_MAX_NEW_PER_DAY') or 0)
+        except ValueError:
+            logger.warning(f"FLOW_MAX_NEW_PER_DAY={os.getenv('FLOW_MAX_NEW_PER_DAY')!r} is not an integer — ignored")
+            _max_new_per_day = 0
+        _new_entries = 0
+
         for symbol in symbols:
             try:
+                if _max_new_per_day and _new_entries >= _max_new_per_day:
+                    logger.info(f"Entry cap {_max_new_per_day}/day reached — skipping the rest of today's picks.")
+                    break
                 logger.info(f"Analyzing {symbol}...")
                 # Get historical data (up to base_date — always available)
                 stock_data = data_provider.get_stock_data(symbol, start_date, base_date)
@@ -764,6 +778,7 @@ def analyze_stocks_and_generate_orders(stocks_file: Optional[str] = None,
                 }
 
                 smart_orders.append(smart_order)
+                _new_entries += 1
 
                 logger.info(
                     f"✓ {symbol}: Buy@{buy_price:.2f} → TP@{sell_take_profit:.2f} / "

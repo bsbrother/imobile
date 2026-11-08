@@ -30,6 +30,9 @@ Pinned knobs (all `setdefault`, so an explicit `env FLOW_MAX_HOLD_DAYS=9` still 
     STAGNATION_CUT_LIMIT=-99 no "flat for N days" exit
     ER_EXIT_ENABLED=false    no ER trend exit
     SL_ENABLED=false         no hard stop; the hold clock is the exit (re-enable via SL_BULL etc.)
+    TRAILING_STOP_ENABLED=false  the trailing ladder in engine.py would lock 0.5-16% of profit
+    HOLD_SL_ADAPT=false      adaptive_tp_sl's breakeven shield + 5% trail — the actual churner:
+                             it moves the stop to cost the day a position goes green
 
 Selection is untouched: CANSLIM/96MA, regime-adaptive LHB flow, the dd20 gate and the review
 overlay all come from ts_7AZ_96MA_flow_review.run().
@@ -51,6 +54,9 @@ os.environ.setdefault('STAGNATION_CUT_LIMIT', '-99')
 os.environ.setdefault('ER_EXIT_ENABLED', 'false')
 os.environ.setdefault('SL_ENABLED', 'false')
 os.environ.setdefault('TRAILING_STOP_ENABLED', 'false')
+# utilities/tp_sl.adaptive_tp_sl applies a breakeven shield + 5% trail to any position
+# in profit; that is the one-session book's exit, and it closes every hold at entry.
+os.environ.setdefault('HOLD_SL_ADAPT', 'false')
 
 if __name__ == '__main__':
     import sys

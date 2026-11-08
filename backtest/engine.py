@@ -329,14 +329,14 @@ STRATEGY_PINS = {
                               'FLOW_MAX_HOLD_DAYS': '5', 'EARLY_CUT_CLOSE_PCT': '-99',
                               'EARLY_CUT_GAP_PCT': '-99', 'STAGNATION_CUT_LIMIT': '-99',
                               'ER_EXIT_ENABLED': 'false', 'SL_ENABLED': 'false',
-                              'TRAILING_STOP_ENABLED': 'false'},
+                              'TRAILING_STOP_ENABLED': 'false', 'HOLD_SL_ADAPT': 'false'},
 }
 
 
 # Keys whose value .env defines globally but which a strategy must be able to switch OFF for
 # itself. `setdefault` cannot express that — .env always wins, so the pin silently loses
 # (observed: ER_EXIT_ENABLED stayed 'true' inside a hold strategy that pins it false).
-_PIN_FORCE = {'ER_EXIT_ENABLED', 'TRAILING_STOP_ENABLED'}
+_PIN_FORCE = {'ER_EXIT_ENABLED', 'TRAILING_STOP_ENABLED', 'HOLD_SL_ADAPT'}
 
 
 def apply_strategy_pins(src: str, environ=None) -> dict:

@@ -193,15 +193,50 @@ participation).
 Monthly (liquidity gate): Jan +22.8, Feb +7.5, Mar −10.0, Apr +20.0, May +5.7, Jun −2.7, Jul −9.9,
 Aug −3.7, Sep −7.7, Oct −0.2. It was +33.65 % at session 63; the back half gave all of it back.
 
+### Two names vs four, one cost model
+
+| arm (bear gate, min ADV ¥5M, cap 5 %, 0.50 %/side) | return | maxDD | final ¥ | buys | gross |
+|---|---:|---:|---:|---:|---:|
+| **4 slots** (`hold5_bear_4_liq`) | **+28.05 %** | **−20.66 %** | 768,273 | 114 | ¥11.1M |
+| 2 slots (`hold5_bear_c2_liq`) | +17.11 % | −30.15 % | 702,640 | 90 | ¥13.1M |
+
+Monthly, 4 slots: Jan +8.7, Feb +9.4, Mar −6.1, Apr +14.4, May +6.1, Jun +11.4, Jul −10.0, Aug −2.5,
+Sep −3.4, Oct +0.0.
+
+**Concentration was an artefact of free fills.** At 0.15 %/side, going from four names to two is
+worth +57 points (+53.16 → +110.60). At 0.50 %/side it is worth **−11 points** and eight more points
+of drawdown. Two names is not a better book; it was a book that could not pay for its own trades.
+
 **93 points of the c2 result is friction this universe cannot support.** The edge per trip is ~2.8 %
 net of 0.43 %; raising round-trip cost to ~1.1 % (0.50 %/side + stamp) eats most of it, and the
 drawdown gets *worse* (−30.15 %), because the trades that survive a higher cost hurdle are not the
 trades that were making money — they are the ones that happened to be large.
 
-**Verdict on the 90 % goal: reachable only by concentration, not by the holding period.** Friction was never the binding constraint at
-this size — removing 78 % of it bought 8 points of return, not 55. The binding constraint is gross
-edge per trade, which is ~1.0–1.4 % of notional regardless of how long the trade is held; the
-forward curve's +1.7 % at day 5 was measured on the *best* fills of the prior run and does not
-survive the portfolio's own entry prices. Getting to 90 % from here needs either more capital
-deployed per name (concentration: return and drawdown scale together) or a regime gate that skips
-the bear legs — `trading_test/run_flow_2026_holddef.sh` measures both.
+**Verdict on the 90 % goal: not reachable at ¥600k in this universe.** Every arm that priced its
+own fills lands between +17 % and +36 %. The paths to 90 % each required something the market does
+not give: fills at the open whatever the limit was (+110.60 %), limits that fill at the picker's
+price (+23.52 %), or 0.15 %/side on orders that are 1-3 % of a ¥10M tape (+110.60 % again, +36.50 %
+once the order is size-capped).
+
+What holding five sessions did buy: turnover fell 78 % (¥88.4M -> ¥19.8M) for +8 points at the
+shipped cost model, and that 78 % is what makes the book survivable at all once friction is charged
+honestly. It did not buy 55 points, because the constraint was never turnover — it was participation
+and gross edge per trade (~2.8 % per trip on the concentrated book against ~1.1 % round-trip cost at
+2-6 % of the tape).
+
+**Recommended configuration** — the one this document stands behind:
+
+```
+ts_7AZ_96MA_flow_hold     5-session clock, trailing/adaptive stops off, no exits before the clock
+FLOW_SIZE_SLOTS=4         ¥150k tickets, ~1-3 % of a ¥10M name's turnover
+FLOW_MAX_POS_PCT=0.25
+FLOW_SKIP_REGIMES=bear    no new names into a bear tape
+FLOW_MIN_ADV=5000000      skip names that do not trade
+FLOW_MAX_ADV_PCT=0.05     ticket <= 5 % of the previous session's turnover
+EXEC_REALISM=costs        real commission + 0.50 %/side slippage
+->  +28.05 % / -20.66 %, 2026-01-01..2026-10-31, ¥768,273, 114 trades
+```
+
+Anything above this needs either far more capital — so a ticket is a trivial share of the tape and
+0.15 %/side becomes true — or a genuinely better gross edge, which five sessions of holding did not
+produce.

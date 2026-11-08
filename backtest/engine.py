@@ -328,14 +328,15 @@ STRATEGY_PINS = {
     'ts_7AZ_96MA_flow_hold': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '5',
                               'FLOW_MAX_HOLD_DAYS': '5', 'EARLY_CUT_CLOSE_PCT': '-99',
                               'EARLY_CUT_GAP_PCT': '-99', 'STAGNATION_CUT_LIMIT': '-99',
-                              'ER_EXIT_ENABLED': 'false', 'SL_ENABLED': 'false'},
+                              'ER_EXIT_ENABLED': 'false', 'SL_ENABLED': 'false',
+                              'TRAILING_STOP_ENABLED': 'false'},
 }
 
 
 # Keys whose value .env defines globally but which a strategy must be able to switch OFF for
 # itself. `setdefault` cannot express that — .env always wins, so the pin silently loses
 # (observed: ER_EXIT_ENABLED stayed 'true' inside a hold strategy that pins it false).
-_PIN_FORCE = {'ER_EXIT_ENABLED'}
+_PIN_FORCE = {'ER_EXIT_ENABLED', 'TRAILING_STOP_ENABLED'}
 
 
 def apply_strategy_pins(src: str, environ=None) -> dict:
@@ -1963,12 +1964,20 @@ class OrderAnalyzer:
                                     }
                                 }
 
-                # Holding continues - Update Trailing Stop
-                new_stop_loss, reason = calculate_trailing_stop(
-                    entry_price=cost_basis,
-                    current_price=high_price,
-                    initial_stop_loss=stop_loss
-                )
+                # Holding continues - Update Trailing Stop.
+                # TRAILING_STOP_ENABLED=false keeps the initial stop: the trailing ladder locks
+                # 0.5-16% of profit the moment the day's HIGH clears it, so a position opened for a
+                # multi-session hold is stopped out at break-even on the first green day (that is
+                # what made the "hold 5 sessions" arm exit after one: 20 STOP_LOSS exits at
+                # exactly the entry price).
+                if os.getenv('TRAILING_STOP_ENABLED', 'true').strip().lower() in ('false', '0', 'no'):
+                    new_stop_loss, reason = stop_loss, 'trailing_disabled'
+                else:
+                    new_stop_loss, reason = calculate_trailing_stop(
+                        entry_price=cost_basis,
+                        current_price=high_price,
+                        initial_stop_loss=stop_loss
+                    )
 
                 if new_stop_loss > stop_loss:
                     # Update smart order with new stop loss

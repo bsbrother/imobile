@@ -57,6 +57,6 @@ run_arm () {   # $1 tag  $2 dest  $3 extra env
 }
 
 R=backtest/results
-run_arm hold5 "$R/${START}_${END}_${SRC}_hold5" "EXEC_REALISM=costs" || exit 1
-run_arm hold9 "$R/${START}_${END}_${SRC}_hold9" "EXEC_REALISM=costs FLOW_MAX_HOLD_DAYS=9" || exit 1
+run_arm hold5 "$R/${START}_${END}_${SRC}_hold5" "EXEC_REALISM=costs TRAILING_STOP_ENABLED=false" || exit 1
+run_arm hold9 "$R/${START}_${END}_${SRC}_hold9" "EXEC_REALISM=costs TRAILING_STOP_ENABLED=false FLOW_MAX_HOLD_DAYS=9" || exit 1
 echo "[$(date -u +%H:%M:%S)] done" | tee -a "$LOG"

@@ -50,6 +50,7 @@ os.environ.setdefault('EARLY_CUT_GAP_PCT', '-99')
 os.environ.setdefault('STAGNATION_CUT_LIMIT', '-99')
 os.environ.setdefault('ER_EXIT_ENABLED', 'false')
 os.environ.setdefault('SL_ENABLED', 'false')
+os.environ.setdefault('TRAILING_STOP_ENABLED', 'false')
 
 if __name__ == '__main__':
     import sys

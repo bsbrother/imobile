@@ -161,10 +161,25 @@ not: a handful of orders are a tenth to three quarters of the day's turnover, an
 ones that book imaginary profit. So neither arm is right: `+23.52 %` throws away every fill the
 model could plausibly get, `+110.60 %` keeps the ones it cannot.
 
-`FLOW_MAX_ADV_PCT` (new, `backtest/cli.py`) tightens the order to a share of the previous session's
-turnover instead of arguing about the fill model — a ¥300k ticket now requires a ¥15M-turnover name
-at 2 %, and a name with no liquidity is skipped rather than half-filled.
-`hold5_bear_c2_adv` measures it.
+`FLOW_MAX_ADV_PCT` and `FLOW_MIN_ADV` (new, `backtest/cli.py`) move the question from the fill
+model to the order size: skip names that do not trade, then cap the ticket at a share of what they
+do trade. Both read the `target_date - 1` row the picker already saw.
+
+Two measurements shaped the gates:
+
+| gate | result |
+|---|---|
+| `FLOW_MAX_ADV_PCT=0.02` alone | **+36.50 %** / −22.36 % — ticket median collapses ¥98k → ¥15.9k, because some picked rows carry a "turnover" of ¥15k–¥150k and 2 % of that is a ¥300 order |
+| `FLOW_MIN_ADV=30,000,000` floor | **rejected all 12 picks on day one**: 中国卫通 ¥9.3M, 中国卫星 ¥13.6M, 天赐材料 ¥5.2M |
+
+The second one is the finding that matters: **the strategy's universe turns over ¥5–15M a day.** A
+¥300k ticket is therefore 2–6 % of the tape, not 0.2 %, and 0.15 %/side is not a defensible cost
+for crossing that spread. It also explains the strict-limit collapse — not rare fills, expensive
+ones.
+
+`hold5_bear_c2_liq` is the arm that pays for it: `FLOW_MIN_ADV=5,000,000` (kills the junk rows),
+`FLOW_MAX_ADV_PCT=0.05`, and **0.50 %/side** slippage (~3× the shipped assumption, matching 2–6 %
+participation).
 
 **Verdict on the 90 % goal: reachable only by concentration, not by the holding period.** Friction was never the binding constraint at
 this size — removing 78 % of it bought 8 points of return, not 55. The binding constraint is gross

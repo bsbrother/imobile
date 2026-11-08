@@ -137,6 +137,35 @@ clocks, so the concentration risk and the idle risk cancel.
 3. Two positions means one bad name is half the book. The −26.61 % drawdown is a *backtest* peak
    to trough that happened to be gentle; it is not a risk budget you can count on repeating.
 
+### Pricing the fill: c2 with strict limits
+
+| c2 arm | fills | return | maxDD | final ¥ | buys |
+|---|---|---:|---:|---:|---:|
+| `EXEC_REALISM=costs` (open fills, 0.15 %/side) | open always fills | **+110.60 %** | −26.61 % | 1,263,575 | 157 |
+| `EXEC_REALISM=1` (limit at the picker's price) | 116 | **+23.52 %** | −26.04 % | 741,123 | 116 |
+
+Same picks, same exits, same size — 87 points of the result is the fill assumption. Note September
+and October trade exactly 0.0 % in the strict arm: at ¥300k limits the book simply stops getting
+filled and sits in cash for the last two months.
+
+Which number is real? Measured against the names it actually bought
+(`shared/data/stock_analysis.db.stock_daily.amount`, prior session):
+
+```
+ticket as % of that day's turnover:  p10 0.00   p50 0.20   p90 8.43   max 74.79
+fills above 10 % of turnover: 2 of 23 matched (the tail includes a ¥292k ticket in a ¥391k name)
+```
+
+The median fill is trivially small — the fill-at-open assumption is *fine* for those. The tail is
+not: a handful of orders are a tenth to three quarters of the day's turnover, and those are the
+ones that book imaginary profit. So neither arm is right: `+23.52 %` throws away every fill the
+model could plausibly get, `+110.60 %` keeps the ones it cannot.
+
+`FLOW_MAX_ADV_PCT` (new, `backtest/cli.py`) tightens the order to a share of the previous session's
+turnover instead of arguing about the fill model — a ¥300k ticket now requires a ¥15M-turnover name
+at 2 %, and a name with no liquidity is skipped rather than half-filled.
+`hold5_bear_c2_adv` measures it.
+
 **Verdict on the 90 % goal: reachable only by concentration, not by the holding period.** Friction was never the binding constraint at
 this size — removing 78 % of it bought 8 points of return, not 55. The binding constraint is gross
 edge per trade, which is ~1.0–1.4 % of notional regardless of how long the trade is held; the

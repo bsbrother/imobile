@@ -16,7 +16,7 @@ def test_cap_is_off_by_default():
 
 
 def test_cap_applies_to_quantity_not_to_the_slot():
-    assert "_cap_qty = (int(_adv * _adv_pct / buy_price) // min_qty) * min_qty" in CLI
+    assert "_cap_qty = (int(_adv * _max_adv_pct / buy_price) // min_qty) * min_qty" in CLI
     assert 'buy_quantity = _cap_qty' in CLI
 
 
@@ -30,3 +30,7 @@ def test_cap_uses_the_picker_row_not_the_target_session():
 def test_cap_skips_rather_than_buys_a_too_small_size():
     assert '"skip_reason": "insufficient_liquidity"' in CLI
     assert 'Liquidity cap' in CLI
+
+def test_min_adv_skips_illiquid_names():
+    assert "os.getenv('FLOW_MIN_ADV')" in CLI
+    assert '"skip_reason": "below_min_adv"' in CLI

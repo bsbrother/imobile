@@ -735,18 +735,30 @@ def analyze_stocks_and_generate_orders(stocks_file: Optional[str] = None,
                             })
                             continue
 
-                    # Liquidity cap (opt-in, FLOW_MAX_ADV_PCT=0 is off): a ticket that is a large
-                    # fraction of the name's daily turnover cannot be filled at the open at the
-                    # price the backtest books, whatever the fill model claims. Cap it at that
-                    # fraction of the PREVIOUS session's turnover — `latest` is the last row up to
-                    # base_date, which is the same row the picker saw, so nothing from the target
-                    # session leaks in.
-                    _adv_pct = 0.0
+                    # Liquidity gates (both opt-in, both off by default).
+                    #
+                    # `latest` is the last row up to base_date — the target_date-1 close, the same
+                    # row the picker saw — so a name's turnover here is the PREVIOUS session's and
+                    # nothing from the target session leaks into the sizing.
+                    #
+                    #   FLOW_MIN_ADV=<yuan>      skip a name whose prior-session turnover is below
+                    #                            this. A desk trades liquid names, not every name
+                    #                            that scores well.
+                    #   FLOW_MAX_ADV_PCT=<frac>  cap the ticket at this share of that turnover. A
+                    #                            ticket that is 10%+ of a session's turnover cannot
+                    #                            fill at the open, whatever the model says.
+                    _min_adv = 0.0
+                    _max_adv_pct = 0.0
                     try:
-                        _adv_pct = float(os.getenv('FLOW_MAX_ADV_PCT') or 0)
+                        _min_adv = float(os.getenv('FLOW_MIN_ADV') or 0)
+                        _max_adv_pct = float(os.getenv('FLOW_MAX_ADV_PCT') or 0)
                     except ValueError:
-                        logger.warning(f"FLOW_MAX_ADV_PCT={os.getenv('FLOW_MAX_ADV_PCT')!r} is not a number — ignored")
-                    if _adv_pct > 0:
+                        logger.warning(
+                            f"FLOW_MIN_ADV={os.getenv('FLOW_MIN_ADV')!r} / "
+                            f"FLOW_MAX_ADV_PCT={os.getenv('FLOW_MAX_ADV_PCT')!r} — not numbers, ignored")
+                        _min_adv = _max_adv_pct = 0.0
+
+                    if _min_adv > 0 or _max_adv_pct > 0:
                         _adv = latest.get('amount') if hasattr(latest, 'get') else None
                         if not _adv:
                             try:
@@ -754,23 +766,37 @@ def analyze_stocks_and_generate_orders(stocks_file: Optional[str] = None,
                             except (TypeError, ValueError):
                                 _adv = 0.0
                         _adv = float(_adv or 0.0)
-                        _cap_qty = (int(_adv * _adv_pct / buy_price) // min_qty) * min_qty if _adv > 0 else 0
-                        if _cap_qty < buy_quantity:
-                            logger.info(f"Liquidity cap {symbol}: qty {buy_quantity} -> {_cap_qty} "
-                                        f"(<= {_adv_pct:.0%} of ADV ¥{_adv:,.0f})")
-                            buy_quantity = _cap_qty
-                            if buy_quantity < min_qty:
-                                logger.info(f"Skip {symbol}: liquidity cap below MIN_QUANTITY "
-                                            f"(ADV ¥{_adv:,.0f}, max {_adv_pct:.0%})")
-                                skipped_buy_orders.append({
-                                    "symbol": symbol,
-                                    "name": latest.get('name', ''),
-                                    "buy_price": buy_price,
-                                    "remaining_cash": remaining_cash,
-                                    "skip_reason": "insufficient_liquidity",
-                                    "adv": round(_adv, 2)
-                                })
-                                continue
+
+                        if _min_adv > 0 and _adv < _min_adv:
+                            logger.info(f"Skip {symbol}: ADV ¥{_adv:,.0f} below FLOW_MIN_ADV ¥{_min_adv:,.0f}")
+                            skipped_buy_orders.append({
+                                "symbol": symbol,
+                                "name": latest.get('name', ''),
+                                "buy_price": buy_price,
+                                "remaining_cash": remaining_cash,
+                                "skip_reason": "below_min_adv",
+                                "adv": round(_adv, 2)
+                            })
+                            continue
+
+                        if _max_adv_pct > 0 and _adv > 0:
+                            _cap_qty = (int(_adv * _max_adv_pct / buy_price) // min_qty) * min_qty
+                            if _cap_qty < buy_quantity:
+                                logger.info(f"Liquidity cap {symbol}: qty {buy_quantity} -> {_cap_qty} "
+                                            f"(<= {_max_adv_pct:.0%} of ADV ¥{_adv:,.0f})")
+                                buy_quantity = _cap_qty
+                                if buy_quantity < min_qty:
+                                    logger.info(f"Skip {symbol}: liquidity cap below MIN_QUANTITY "
+                                                f"(ADV ¥{_adv:,.0f}, max {_max_adv_pct:.0%})")
+                                    skipped_buy_orders.append({
+                                        "symbol": symbol,
+                                        "name": latest.get('name', ''),
+                                        "buy_price": buy_price,
+                                        "remaining_cash": remaining_cash,
+                                        "skip_reason": "insufficient_liquidity",
+                                        "adv": round(_adv, 2)
+                                    })
+                                    continue
 
                 # Calculate expected metrics
                 potential_gain_pct = ((sell_take_profit - buy_price) / buy_price) * 100

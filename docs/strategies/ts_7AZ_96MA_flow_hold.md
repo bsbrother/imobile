@@ -237,6 +237,25 @@ EXEC_REALISM=costs        real commission + 0.50 %/side slippage
 ->  +28.05 % / -20.66 %, 2026-01-01..2026-10-31, ¥768,273, 114 trades
 ```
 
+### Reproducibility caveat: the OHLCV panel cache
+
+The strategy's own full-year run gives **+27.70 % / −21.42 % / ¥766,172 / 115 trades**, against the
+env-driven arm's +28.05 % / −20.66 % / 114 trades. The two are identical for 170 sessions and
+diverge on 2026-09-22, where one selected five names and the other three.
+
+Cause, verified: `TP_PANEL_CACHE_KEY`. Every runner in `trading_test/` stamps a fresh key per run,
+which forces a **cold** OHLCV panel; a cold panel is refetched from the provider, and the refetch is
+not byte-identical to the warm one. Measured on that single session, same code and same pins:
+
+```
+cold key 'ka' -> 5 picks    cold key 'kb' -> 3 picks    warm key 'ka' again -> 5 picks
+```
+
+So the book is deterministic *given a warm panel* and drifts by ~0.3 pp between cold builds. Runs
+that must reproduce should pin `TP_PANEL_CACHE_KEY` (the trade runner now defaults to
+`hold_trade_panel_v1` instead of a timestamp). Any earlier number in this document carries the same
+caveat at the ±0.5 pp level.
+
 Anything above this needs either far more capital — so a ticket is a trivial share of the tape and
 0.15 %/side becomes true — or a genuinely better gross edge, which five sessions of holding did not
 produce.

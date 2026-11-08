@@ -13,6 +13,11 @@
 #
 # EXEC_REALISM and the slippage values must be in the environment: the engine reads them at import,
 # before the strategy module loads, so they cannot be pinned inside the strategy.
+#
+# PANEL_KEY is stable on purpose. A per-run stamp (the pattern the other runners use) forces a cold
+# OHLCV panel, and a cold panel is refetched from the provider — two runs of identical code then
+# select different names (measured: 2026-09-22 gave 5 picks under one cold key and 3 under another,
+# with everything else pinned). Keep the key fixed and the book reproduces.
 set -u
 cd /home/kasm-user/apps/imobile || exit 1
 export PYTHONUNBUFFERED=1
@@ -31,7 +36,7 @@ env -u PYTHONPATH REPORT_DIR="$STAGE" \
     EXEC_REALISM=costs BUY_SLIPPAGE_PCT=0.005 SELL_SLIPPAGE_PCT=0.005 \
     REVIEW_ADJUSTMENTS_PATH="/tmp/review_adj_trade_${STAMP}.json" \
     REVIEW_OUTPUT="/tmp/review_adj_trade_${STAMP}.json" \
-    TP_PANEL_CACHE_KEY="trade_${STAMP}" \
+    TP_PANEL_CACHE_KEY="${PANEL_KEY:-hold_trade_panel_v1}" \
     .venv/bin/python backtest/engine.py "$START" "$END" "$SRC" --no-search --no-ai >> "$LOG" 2>&1
 rc=$?
 produced="$STAGE/${START}_${END}_${SRC}"

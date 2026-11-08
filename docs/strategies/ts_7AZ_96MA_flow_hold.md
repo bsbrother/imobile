@@ -88,6 +88,24 @@ Exits are now only the clock — 182 `ORDER_EXPIRED_BEFORE_SELL` and 30
 `STRICT_MAX_HOLD_CLOSE` in hold5, zero stop-outs, zero early cuts — so the book is exactly the
 "buy good names, wait five days" rule and nothing else.
 
+### Two defensive arms (same window, same pins)
+
+| arm | change | return | maxDD | final ¥ |
+|---|---|---:|---:|---:|
+| `hold5_bear` | `FLOW_SKIP_REGIMES=bear` — no new names in bear | **+53.16 %** | **−21.26 %** | 918,950 |
+| `hold5_stop8` | 8 % static stop from cost | +9.55 % | −27.31 % | 657,300 |
+
+The bear gate is worth 11 points of return *and* 6 points of drawdown — it removes October's
+−10.11 % (→ +1.66 %) and June improves to +19.05 %, but March and September are holdings already
+on the book when the tape turns, so no entry filter touches them. September even gets slightly
+worse (−10.24 %): fewer new names means less cash rotation to absorb the drop.
+
+The stop is refuted at this horizon. An 8 % stop fires 61 times plus 44 gap exits and cuts the
+return to +9.55 % without shrinking the drawdown at all (−27.31 % vs −27.66 %) — a 5-session hold
+has a −5.9 % average worst excursion, so an 8 % stop sits inside the normal noise band and exits
+winners at the bottom of it. Same lesson as the earlier one-session stop study (2.5–6 % stops cost
+¥38k–96k): on these names, protective stops buy drawdown you did not ask for with return you did.
+
 **Verdict on the 90 % goal: not reachable this way.** Friction was never the binding constraint at
 this size — removing 78 % of it bought 8 points of return, not 55. The binding constraint is gross
 edge per trade, which is ~1.0–1.4 % of notional regardless of how long the trade is held; the

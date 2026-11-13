@@ -243,9 +243,14 @@ Two dirs are kept under `backtest/results/` (2026-11-13 pruning; everything else
 `backtest/results_backups/_results_archive_20261113_054859.tar.gz`):
 
 ```
-bash trading_test/run_flow_2026_trade.sh    # +27.70 % / -21.42 % — the tradable book
-bash trading_test/run_2026_record_c2.sh     # +110.60 % / -26.61 % — the record, not a recommendation
+python backtest/engine.py 20260101 20261031 ts_7AZ_96MA_flow_hold_trade
+python backtest/engine.py 20260101 20261031 ts_7AZ_96MA_flow_hold_hold5_bear_c2
 ```
+
+No env prefix on either. Sizing, the gates and the exit contract are `STRATEGY_PINS`; the execution
+costs are `engine._EXEC_DEFAULTS`, keyed by strategy name and applied from argv at import, because
+`EXEC_REALISM` is read before any strategy module loads. `env BUY_SLIPPAGE_PCT=0.0015 ...` still
+overrides, which is how the "+53 % but it does not pay for its fills" arm is run.
 
 ### Reproducibility caveat: the OHLCV panel cache
 

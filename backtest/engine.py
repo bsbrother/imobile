@@ -67,6 +67,36 @@ def _detect_market_regime_cached(date: str) -> dict:
     return _REGIME_CACHE[date]
 
 
+# ── Per-strategy execution defaults ─────────────────────────────────────────
+# Two strategies only mean anything with honest fills, and they have to be runnable the same way
+# every other strategy is:
+#
+#     python backtest/engine.py 20260101 20261031 ts_7AZ_96MA_flow_hold_trade
+#
+# That cannot be done from STRATEGY_PINS. Those are applied just before the session loop, while
+# EXEC_REALISM is consumed a few lines below, at import time — by the time a strategy module or its
+# pins exist, the commission and slippage constants have already been read. So the name is taken
+# from argv here and the defaults are applied with `setdefault`: an explicit `env EXEC_REALISM=...`
+# or `env BUY_SLIPPAGE_PCT=...` still wins, which keeps A/B arms possible.
+_EXEC_DEFAULTS = {
+    # +27.70 % / -21.42 % at 0.025 % commission + 0.50 %/side (vs 0.15 % shipped). The picks live in
+    # names turning over ¥5-15M a day; a ¥150k ticket is 1-3 % of that tape, so 0.15 % is fiction.
+    'ts_7AZ_96MA_flow_hold_trade': {
+        'EXEC_REALISM': 'costs',
+        'BUY_SLIPPAGE_PCT': '0.005',
+        'SELL_SLIPPAGE_PCT': '0.005',
+    },
+    # The record arm: highest 2026 return (+110.60 %), shipped 0.15 %/side, fill at the open. Kept to
+    # document the top of the fill assumption — read the note in .env before running it for real.
+    'ts_7AZ_96MA_flow_hold_hold5_bear_c2': {
+        'EXEC_REALISM': 'costs',
+    },
+}
+_STRATEGY_ARG = next((a for a in sys.argv[1:] if a in _EXEC_DEFAULTS), None)
+if _STRATEGY_ARG:
+    for _k, _v in _EXEC_DEFAULTS[_STRATEGY_ARG].items():
+        os.environ.setdefault(_k, _v)
+
 # 1. Load configures from .env, $BACKTEST_PATH/config.json, e.g. REPORT_PATH, initial cash, strategy parameters etc.
 # --- EXEC_REALISM=1: model the fills a live account would actually get -------------
 # Off by default so every measured baseline stays reproducible. When set, it flips the four
@@ -296,6 +326,8 @@ _STRATEGY_SCRIPTS = {
     'ts_7AZ_96MA_flow_review_dd20': ('backtest/strategies/ts_7AZ_96MA_flow_review_dd20.py', []),
     'ts_7AZ_96MA_flow_hold': ('backtest/strategies/ts_7AZ_96MA_flow_hold.py', []),
     'ts_7AZ_96MA_flow_hold_trade': ('backtest/strategies/ts_7AZ_96MA_flow_hold_trade.py', []),
+    'ts_7AZ_96MA_flow_hold_hold5_bear_c2':
+        ('backtest/strategies/ts_7AZ_96MA_flow_hold_hold5_bear_c2.py', []),
     'ts_7AZ_96MA_flow_review_longterm': ('backtest/strategies/ts_7AZ_96MA_flow_review_longterm.py', []),
     'ts_daily':         ('backtest/strategies/ts_daily.py', []),
     'ts_7AZ':           ('backtest/strategies/ts_7AZ.py', ['ts_7AZ']),
@@ -336,6 +368,15 @@ STRATEGY_PINS = {
     'ts_7AZ_96MA_flow_hold_trade': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_POS_PCT': '0.25',
                                     'FLOW_MAX_DD20': '5', 'FLOW_SKIP_REGIMES': 'bear',
                                     'FLOW_MIN_ADV': '5000000', 'FLOW_MAX_ADV_PCT': '0.05',
+                                    'FLOW_MAX_HOLD_DAYS': '5', 'EARLY_CUT_CLOSE_PCT': '-99',
+                                    'EARLY_CUT_GAP_PCT': '-99', 'STAGNATION_CUT_LIMIT': '-99',
+                                    'ER_EXIT_ENABLED': 'false', 'SL_ENABLED': 'false',
+                                    'TRAILING_STOP_ENABLED': 'false', 'HOLD_SL_ADAPT': 'false'},
+    # The record arm (docs/strategies/ts_7AZ_96MA_flow_hold.md). Same pins as the hold book except
+    # the concentration: two names at 55 % and a bear gate.
+    'ts_7AZ_96MA_flow_hold_hold5_bear_c2': {
+                                    'FLOW_SIZE_SLOTS': '2', 'FLOW_MAX_POS_PCT': '0.55',
+                                    'FLOW_MAX_DD20': '5', 'FLOW_SKIP_REGIMES': 'bear',
                                     'FLOW_MAX_HOLD_DAYS': '5', 'EARLY_CUT_CLOSE_PCT': '-99',
                                     'EARLY_CUT_GAP_PCT': '-99', 'STAGNATION_CUT_LIMIT': '-99',
                                     'ER_EXIT_ENABLED': 'false', 'SL_ENABLED': 'false',
@@ -3062,7 +3103,7 @@ def pick_orders_trading(start_date: Optional[str]=None, end_date: Optional[str]=
     # LHB_COVERAGE_GUARD=warn|off relaxes it.
     if start_date and end_date and src in (
         'ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_size4',
-        'ts_7AZ_96MA_flow_review_dd20', 'ts_7AZ_96MA_flow_hold', 'ts_7AZ_96MA_flow_hold_trade',
+        'ts_7AZ_96MA_flow_review_dd20', 'ts_7AZ_96MA_flow_hold', 'ts_7AZ_96MA_flow_hold_trade', 'ts_7AZ_96MA_flow_hold_hold5_bear_c2',
         'ts_7AZ_96MA_flow_v2', 'ts_7AZ_96MA_flow',
     ):
         from backtest.strategies.ts_7AZ_96MA_flow_v2 import check_lhb_coverage
@@ -3286,7 +3327,7 @@ def pick_orders_trading(start_date: Optional[str]=None, end_date: Optional[str]=
         # is resolved above from the same schedule that picks tonight's arm.
         _review_src = _switch_delegate or src
         if _review_src in ('ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_size4',
-                           'ts_7AZ_96MA_flow_review_dd20', 'ts_7AZ_96MA_flow_hold', 'ts_7AZ_96MA_flow_hold_trade',
+                           'ts_7AZ_96MA_flow_review_dd20', 'ts_7AZ_96MA_flow_hold', 'ts_7AZ_96MA_flow_hold_trade', 'ts_7AZ_96MA_flow_hold_hold5_bear_c2',
                            'ts_7AZ_96MA_flow_review_longterm',
                            'ts_switch_by_regime', 'ts_flow_turning') \
                 and os.path.exists(_review_path):
@@ -3372,7 +3413,7 @@ def pick_orders_trading(start_date: Optional[str]=None, end_date: Optional[str]=
 
 if __name__ == '__main__':
     _valid_sources = ['ts_go', 'ts_daily',
-                      'ts_longup', 'ts_hma', 'ts_96MA', 'ts_7AZ_96MA', 'ts_7AZ_96MA_flow', 'ts_7AZ_96MA_flow_v2', 'ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_size4', 'ts_7AZ_96MA_flow_review_dd20', 'ts_7AZ_96MA_flow_hold', 'ts_7AZ_96MA_flow_hold_trade', 'ts_7AZ_96MA_flow_review_longterm', 'ts_7AZ', 'ts_7AZ_grok', 'ts_ao_er', 'ts_multi_swing_defensive', 'ts_multi_skills',
+                      'ts_longup', 'ts_hma', 'ts_96MA', 'ts_7AZ_96MA', 'ts_7AZ_96MA_flow', 'ts_7AZ_96MA_flow_v2', 'ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_size4', 'ts_7AZ_96MA_flow_review_dd20', 'ts_7AZ_96MA_flow_hold', 'ts_7AZ_96MA_flow_hold_trade', 'ts_7AZ_96MA_flow_hold_hold5_bear_c2', 'ts_7AZ_96MA_flow_review_longterm', 'ts_7AZ', 'ts_7AZ_grok', 'ts_ao_er', 'ts_multi_swing_defensive', 'ts_multi_skills',
  'ts_switch_by_regime', 'ts_turning_point', 'ts_flow_turning', 'ts_switch_momentum']
 
     parser = argparse.ArgumentParser(

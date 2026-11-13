@@ -27,14 +27,13 @@ What this file pins (all `setdefault`, except the exit knobs the hold book alrea
     FLOW_MIN_ADV=5000000     skip names that do not trade at all (the ¥15k-turnover junk rows)
     FLOW_MAX_ADV_PCT=0.05    ticket <= 5 % of the previous session's turnover
 
-`EXEC_REALISM=costs` (real 0.025 % commission + slippage) cannot be pinned from here: the engine
-reads it at import time, before any strategy module loads. Run this strategy with
+`EXEC_REALISM=costs` + 0.50 %/side come from `engine._EXEC_DEFAULTS`, keyed by this module's name and
+applied from argv at import, because the engine reads those constants before any strategy module
+loads. So the plain command is all you need:
 
-    env EXEC_REALISM=costs BUY_SLIPPAGE_PCT=0.005 SELL_SLIPPAGE_PCT=0.005 \
-        .venv/bin/python backtest/engine.py <start> <end> ts_7AZ_96MA_flow_hold_trade --no-search --no-ai
+    python backtest/engine.py 20260101 20261031 ts_7AZ_96MA_flow_hold_trade
 
-or just `bash trading_test/run_flow_2026_trade.sh`. Without those two env values the engine books
-0.15 %/side and the result is the +53 % number that does not pay for its fills.
+`env BUY_SLIPPAGE_PCT=0.0015 ...` still overrides it, which is how the +53 % comparison arm is run.
 
 Selection and the 5-session clock are unchanged: this file adds no new signal, only the sizing and
 liquidity rules that make the existing one executable.

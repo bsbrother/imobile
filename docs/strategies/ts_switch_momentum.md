@@ -8,7 +8,7 @@
 > standalone arm bought ¥167,850**, and it also lost the arm's exits (`TAKE_PROFIT_PCT=4%`,
 > `TP_SKIP_REGIMES`, `SL_ENABLED`, `REVIEW_COMPOUND_SIZING` all live in that same section).
 > So the switch was never tested against the arms it claims to choose between, and the
-> verdict below is **withdrawn pending re-measurement** (`trading_test/queue_switch_rerun.sh`,
+> verdict below is **withdrawn pending re-measurement** (`trading_test/run_switch.sh`; the queue wrapper `queue_switch_rerun.sh` was removed on 2026-11-13 — see `trading_test/INDEX.md`:
 > both windows re-run on the fixed engine). The fix is in `engine._apply_delegate_section`:
 > export the delegate's whole section and release those keys from the scoped-out list;
 > after it, the switch reproduces the standalone 2-slot arm digit for digit on its first

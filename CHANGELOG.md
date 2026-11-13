@@ -94,7 +94,7 @@ on 2025-01..2026-09. Replayed on 2024, where the rule had no fitting:
 - Tooling: `trading_test/compare_runs.py` (total/maxDD/monthly from `report_orders_*.md`, works
   on a half-finished run), `trading_test/decompose_switch.py` (arm attribution + oracle regret
   per month), `trading_test/run_switch.sh` (holdout / flatten / **resume**), `ab_2024_arms.sh`,
-  `queue_switch_runs.sh`. `run_switch.sh resume` reuses the schedule, review-state file, panel
+  `queue_switch_runs.sh` (removed 2026-11-13, see `trading_test/INDEX.md`). `run_switch.sh resume` reuses the schedule, review-state file, panel
   cache key and the append-only decisions csv, so a resumed run decides as the original did.
 - Fixed while resuming: a killed switch run re-fired the boundary flatten on its first resumed
   session (mid-month liquidation of a book the boundary had already reset). The trigger now

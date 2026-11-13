@@ -237,6 +237,16 @@ EXEC_REALISM=costs        real commission + 0.50 %/side slippage
 ->  +28.05 % / -20.66 %, 2026-01-01..2026-10-31, ¥768,273, 114 trades
 ```
 
+### Second-run recipe
+
+Two dirs are kept under `backtest/results/` (2026-11-13 pruning; everything else is in
+`backtest/results_backups/_results_archive_20261113_054859.tar.gz`):
+
+```
+bash trading_test/run_flow_2026_trade.sh    # +27.70 % / -21.42 % — the tradable book
+bash trading_test/run_2026_record_c2.sh     # +110.60 % / -26.61 % — the record, not a recommendation
+```
+
 ### Reproducibility caveat: the OHLCV panel cache
 
 The strategy's own full-year run gives **+27.70 % / −21.42 % / ¥766,172 / 115 trades**, against the

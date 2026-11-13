@@ -90,3 +90,7 @@ utils/wechat_article_by_title_proxy.py
 
 # local DB backups
 shared/db/*.bak*
+
+# vendored third-party repos (cloned for evaluation, not part of the build)
+/trading_test/vendor/
+/trading_test/data/panel/

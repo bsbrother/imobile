@@ -1,0 +1,11 @@
+rule,picks_also_hit,fwd5_if_hit,gap_5d
+breakthrough_platform,32,6.676036455521442,5.103314722391588
+low_atr,90,-0.057925742127524396,-1.9164210640958075
+turtle_trade,34,-3.2319932238412177,-5.0910132739329885
+enter,9,-0.39145120613188633,
+keep_increasing,6,-6.384371952344053,
+low_backtrace_increase,1,-5.298570227081589,
+climax_limitdown,0,,
+high_tight_flag,0,,
+backtrace_ma250,0,,
+parking_apron,0,,

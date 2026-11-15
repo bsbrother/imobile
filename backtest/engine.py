@@ -91,6 +91,14 @@ _EXEC_DEFAULTS = {
     'ts_7AZ_96MA_flow_hold_hold5_bear_c2': {
         'EXEC_REALISM': 'costs',
     },
+    # The DEFAULT strategy. Its open-fill number (+104.85 % nominal, re-run 2026-11) is not realizable:
+    # 46 % of buys print above the order's own limit and 0.15 %/side is fiction on a ¥5-15M tape.
+    # EXEC_REALISM=costs (0.025 % + 0.15 %/side, open fills kept) is the +34.33 % / -19.93 % arm in
+    # docs/strategies/execution-realism.md — the plain run is now honest by default. Override with
+    # `env EXEC_REALISM= BUY_SLIPPAGE_PCT=0 SELL_SLIPPAGE_PCT=0` to recover the nominal book.
+    'ts_7AZ_96MA_flow_review': {
+        'EXEC_REALISM': 'costs',
+    },
 }
 _STRATEGY_ARG = next((a for a in sys.argv[1:] if a in _EXEC_DEFAULTS), None)
 if _STRATEGY_ARG:

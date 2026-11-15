@@ -360,8 +360,12 @@ _STRATEGY_SCRIPTS = {
 # (strategy_env.apply_strategy_env) — which silently turned every A/B arm back into the
 # default after the pins were moved into a section once.
 STRATEGY_PINS = {
-    # 2026-11: the shipped default IS the dd20 result (+107.12 %, maxDD -14.83 %).
-    'ts_7AZ_96MA_flow_review': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '5'},
+    # Shipped default: dd20 selection at honest costs (EXEC_REALISM=costs via _EXEC_DEFAULTS),
+    # plus a bear-regime entry gate. +39.11 % / -13.61 % on 2026-01-01..10-31 (vs +34.67 % / -18.64 %
+    # ungated): the gate holds October flat (-13.15 % -> 0) and helps July, at the cost of trimming
+    # August's bear-session profit (+4.40 % -> -4.92 %). env FLOW_SKIP_REGIMES= disables it.
+    'ts_7AZ_96MA_flow_review': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '5',
+                                'FLOW_SKIP_REGIMES': 'bear'},
     'ts_7AZ_96MA_flow_review_size4': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '0'},
     'ts_7AZ_96MA_flow_review_dd20': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '5'},
     # The multi-session book: same selection, different exit contract. Applied in the engine

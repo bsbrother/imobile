@@ -647,6 +647,10 @@ def _apply_flow_filter_v2(df: pd.DataFrame, ref_date: str) -> pd.DataFrame:
         logger.info(f"[ts_7AZ_96MA_flow_v2] FLOW_SKIP_REGIMES={sorted(FLOW_SKIP_REGIMES)} "
                     f"-> 0 candidates on {ref_date} ({_detect_regime_cached(ref_date)})")
         return df.iloc[0:0]
+    if _breadth_gate(ref_date):
+        logger.info(f"[ts_7AZ_96MA_flow_v2] breadth {_breadth_at(ref_date):.2f} < "
+                    f"{FLOW_SKIP_BREADTH} -> 0 candidates on {ref_date}")
+        return df.iloc[0:0]
     inst = _load_lhb_inst()
     if inst.empty:
         logger.warning("[ts_7AZ_96MA_flow_v2] no LHB data -> passthrough")
@@ -899,6 +903,51 @@ def _regime_96ma(end_date: str) -> bool:
         return above96 and r20 >= R20_THRESHOLD and r60 >= R60_THRESHOLD
     except Exception:
         return False
+
+
+FLOW_SKIP_BREADTH = os.getenv('FLOW_SKIP_BREADTH', '').strip()
+
+_BREADTH_CSV = os.environ.get(
+    'FLOW_BREADTH_CSV',
+    os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                 'trading_test', 'data', 'breadth.csv'))
+
+_BREADTH_MAP: dict = {}
+
+
+def _breadth_at(ref_date: str):
+    """Advancing fraction (0..1) on ref_date, from the precomputed breadth CSV.
+
+    Lazy-loaded once and cached in-process. ref_date is the last closed
+    session (target_date - 1), so a gate keyed on it has no look-ahead.
+    """
+    if not _BREADTH_MAP:
+        if not os.path.exists(_BREADTH_CSV):
+            return None
+        import csv as _csv
+        with open(_BREADTH_CSV, newline='') as _f:
+            _BREADTH_MAP.update({r['date']: float(r['adv_pct'])
+                                 for r in _csv.DictReader(_f)})
+    return _BREADTH_MAP.get(ref_date)
+
+
+def _breadth_gate(ref_date: str) -> bool:
+    """True when FLOW_SKIP_BREADTH (0..1) says this ref_date gets no NEW picks.
+
+    Opt-in, default off. Withholds entries on breadth-collapse sessions while
+    the engine keeps running its exits on the held book — same contract as
+    FLOW_SKIP_REGIMES.
+    """
+    if not FLOW_SKIP_BREADTH:
+        return False
+    try:
+        thr = float(FLOW_SKIP_BREADTH)
+    except ValueError:
+        return False
+    adv = _breadth_at(ref_date)
+    if adv is None:
+        return False
+    return adv < thr
 
 
 def _regime_gate(ref_date: str) -> bool:

@@ -20,8 +20,8 @@ FLOW = 'ts_7AZ_96MA_flow_review'
 def test_the_shipped_flow_default_is_the_measured_winner():
     env = {}
     pins = engine.apply_strategy_pins(FLOW, env)
-    assert pins == {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '5', 'FLOW_SKIP_REGIMES': 'bear'}
-    assert env == {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '5', 'FLOW_SKIP_REGIMES': 'bear'}
+    assert pins == {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '2', 'FLOW_SKIP_REGIMES': 'bear'}
+    assert env == {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '2', 'FLOW_SKIP_REGIMES': 'bear'}
 
 
 def test_size4_variant_keeps_the_gate_off():
@@ -72,4 +72,4 @@ def test_bare_run_reports_its_pins():
     out = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True,
                          env=env, cwd=ROOT, timeout=180)
     assert out.returncode == 0, out.stderr[-600:]
-    assert out.stdout.strip().splitlines()[-1] == '4 5'
+    assert out.stdout.strip().splitlines()[-1] == '4 2'

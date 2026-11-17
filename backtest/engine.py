@@ -361,10 +361,12 @@ _STRATEGY_SCRIPTS = {
 # default after the pins were moved into a section once.
 STRATEGY_PINS = {
     # Shipped default: dd20 selection at honest costs (EXEC_REALISM=costs via _EXEC_DEFAULTS),
-    # plus a bear-regime entry gate. +39.11 % / -13.61 % on 2026-01-01..10-31 (vs +34.67 % / -18.64 %
-    # ungated): the gate holds October flat (-13.15 % -> 0) and helps July, at the cost of trimming
-    # August's bear-session profit (+4.40 % -> -4.92 %). env FLOW_SKIP_REGIMES= disables it.
-    'ts_7AZ_96MA_flow_review': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '5',
+    # a bear-regime entry gate, and the failed-momentum gate tightened to 2% (reject names >2%
+    # below their 20-day close-high). dd20 ladder 2026-01-01..10-31 (bear, compounding on, same
+    # panel): 5 -> +39.11%/-13.61%, 3 -> +40.88%/-14.76%, 2 -> +49.23%/-12.43%, 1 -> +35.91%.
+    # dd20=2 is the peak — it cuts the just-rolled-over names the book bleeds on, while dd20=1
+    # over-tightens. env FLOW_MAX_DD20=<n> overrides; env FLOW_SKIP_REGIMES= disables the bear gate.
+    'ts_7AZ_96MA_flow_review': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '2',
                                 'FLOW_SKIP_REGIMES': 'bear'},
     'ts_7AZ_96MA_flow_review_size4': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '0'},
     'ts_7AZ_96MA_flow_review_dd20': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '5'},

@@ -365,9 +365,13 @@ STRATEGY_PINS = {
     # below their 20-day close-high). dd20 ladder 2026-01-01..10-31 (bear, compounding on, same
     # panel): 5 -> +39.11%/-13.61%, 3 -> +40.88%/-14.76%, 2 -> +49.23%/-12.43%, 1 -> +35.91%.
     # dd20=2 is the peak — it cuts the just-rolled-over names the book bleeds on, while dd20=1
-    # over-tightens. env FLOW_MAX_DD20=<n> overrides; env FLOW_SKIP_REGIMES= disables the bear gate.
+    # over-tightens. Plus a choppy-regime gate: FLOW_CHOPPY_ADX=20 skips NEW entries when the
+    # CSI1000 ADX14 is below 20 (no-trend/choppy market). Trade-level on 2026: ADX<20 entries
+    # win 14% (mean -2642) vs 43% (mean +227). Full book: +52.66%/-7.98% vs +49.23%/-12.43%
+    # without it — March -8.15->+0.46, Sep -6.47->0, Jul -0.34->+1.10 (Aug untouched, Apr -11.1pp
+    # cost). env FLOW_MAX_DD20=<n> / FLOW_CHOPPY_ADX=<n> / FLOW_SKIP_REGIMES= override.
     'ts_7AZ_96MA_flow_review': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '2',
-                                'FLOW_SKIP_REGIMES': 'bear'},
+                                'FLOW_SKIP_REGIMES': 'bear', 'FLOW_CHOPPY_ADX': '20'},
     'ts_7AZ_96MA_flow_review_size4': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '0'},
     'ts_7AZ_96MA_flow_review_dd20': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '5'},
     # The multi-session book: same selection, different exit contract. Applied in the engine

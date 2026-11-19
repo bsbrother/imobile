@@ -113,6 +113,14 @@ FLOW_SKIP_REGIMES = {r.strip().lower() for r in os.getenv('FLOW_SKIP_REGIMES', '
 # Value is the allowed % below the 20-day high; 0 / unset = off (shipped behaviour).
 FLOW_MAX_DD20 = float(os.getenv('FLOW_MAX_DD20', '0') or 0)
 
+# ── RISE20 anti-chase gate (KHunter) — opt-in, default off ──────────────
+# Reject candidates that have already climbed more than this fraction off their
+# 20-session intraday LOW (close / min(20d low) - 1). 0 = disabled. This is the
+# KHunter "前20日最低点涨幅 > 50% 不买" rule from the laoyulaoyu review.
+# NOTE: measured INVERTED on the 2026 flow book — the extended/high-riser names
+# are the winners here, so this screen deletes profit; kept opt-in for study.
+FLOW_RISE20_SKIP = float(os.getenv('FLOW_RISE20_SKIP', '0') or 0)
+
 # ── V2.1 LEVER 1: extension cap (env-gated, default OFF = baseline) ────
 # Evidence (2026-09 backtest analysis, 1351 picks): picks that had ALREADY run
 # >100% in the prior 60 trading days carry a 19.3% chance of -15% within 10
@@ -412,6 +420,33 @@ def _dd20_pct(ts_code: str, ref_date: str):
     except Exception:
         val = None
     _failed_momentum_cache[key] = val
+    return val
+
+
+_rise20_cache = {}
+
+
+def _rise20(ts_code: str, ref_date: str):
+    """close / min(20-session intraday low) - 1 at ref_date (lookahead-safe)."""
+    key = (ts_code, ref_date)
+    if key in _rise20_cache:
+        return _rise20_cache[key]
+    val = None
+    try:
+        start = get_trading_days_before(ref_date, 60)
+        df = data_provider.get_ohlcv_data(ts_code, start, ref_date)
+        if df is not None and len(df):
+            df = df.sort_values('trade_date').reset_index(drop=True)
+            df = df[df['trade_date'] <= ref_date]
+            c = [float(x) for x in df['close'].astype(float)]
+            lo = [float(x) for x in df['low'].astype(float)]
+            if len(c) >= 20:
+                base = min(lo[-20:])
+                if base > 0:
+                    val = c[-1] / base - 1
+    except Exception:
+        val = None
+    _rise20_cache[key] = val
     return val
 
 
@@ -724,6 +759,22 @@ def _apply_flow_filter_v2(df: pd.DataFrame, ref_date: str) -> pd.DataFrame:
         if before != len(kept):
             logger.info(
                 f"[ts_7AZ_96MA_flow_v2] DD20 gate (< -{FLOW_MAX_DD20:.0f}% vs 20d high) "
+                f"regime={regime}: {before} -> {len(kept)}"
+            )
+
+    # ── RISE20 anti-chase gate (KHunter): reject names run far off their 20d low ──
+    if FLOW_RISE20_SKIP > 0 and kept:
+        before = len(kept)
+        _kept = []
+        for r in kept:
+            rise = _rise20(str(r['row']['ts_code']), ref_date)
+            if rise is not None and rise > FLOW_RISE20_SKIP:
+                continue
+            _kept.append(r)
+        kept = _kept
+        if before != len(kept):
+            logger.info(
+                f"[ts_7AZ_96MA_flow_v2] RISE20 gate ({FLOW_RISE20_SKIP:.0%} from 20d low) "
                 f"regime={regime}: {before} -> {len(kept)}"
             )
 

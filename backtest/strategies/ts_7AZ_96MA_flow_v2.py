@@ -121,6 +121,13 @@ FLOW_MAX_DD20 = float(os.getenv('FLOW_MAX_DD20', '0') or 0)
 # are the winners here, so this screen deletes profit; kept opt-in for study.
 FLOW_RISE20_SKIP = float(os.getenv('FLOW_RISE20_SKIP', '0') or 0)
 
+# ── CHOPPY-REGIME gate: skip new entries when the index has no trend ──────
+# CSI1000 ADX14 < threshold at the pick ref date = choppy/range-bound market,
+# where momentum entries whip. 0 = off. Trade-level measurement on the 2026
+# book: ADX<20 entries win 14% (mean -2642) vs ADX>=20 at 43% (mean +227);
+# September's entries were all ADX<20 and lost -56.8k. Opt-in; set 20 to enable.
+FLOW_CHOPPY_ADX = float(os.getenv('FLOW_CHOPPY_ADX', '0') or 0)
+
 # ── V2.1 LEVER 1: extension cap (env-gated, default OFF = baseline) ────
 # Evidence (2026-09 backtest analysis, 1351 picks): picks that had ALREADY run
 # >100% in the prior 60 trading days carry a 19.3% chance of -15% within 10
@@ -686,6 +693,10 @@ def _apply_flow_filter_v2(df: pd.DataFrame, ref_date: str) -> pd.DataFrame:
         logger.info(f"[ts_7AZ_96MA_flow_v2] breadth {_breadth_at(ref_date):.2f} < "
                     f"{FLOW_SKIP_BREADTH} -> 0 candidates on {ref_date}")
         return df.iloc[0:0]
+    if _choppy_gate(ref_date):
+        logger.info(f"[ts_7AZ_96MA_flow_v2] CHOPPY gate (index ADX14 {_index_adx14(ref_date):.1f} < "
+                    f"{FLOW_CHOPPY_ADX:.0f}) -> 0 candidates on {ref_date}")
+        return df.iloc[0:0]
     inst = _load_lhb_inst()
     if inst.empty:
         logger.warning("[ts_7AZ_96MA_flow_v2] no LHB data -> passthrough")
@@ -1010,6 +1021,52 @@ def _regime_gate(ref_date: str) -> bool:
     if not FLOW_SKIP_REGIMES:
         return False
     return _detect_regime_cached(ref_date) in FLOW_SKIP_REGIMES
+
+
+_index_adx_cache = {}
+
+
+def _index_adx14(ref_date: str):
+    """CSI1000 ADX14 at ref_date (lookahead-safe: OHLCV truncated at ref_date)."""
+    key = ref_date
+    if key in _index_adx_cache:
+        return _index_adx_cache[key]
+    val = None
+    try:
+        start = get_trading_days_before(ref_date, 200)
+        df = data_provider.get_index_data(CSI1000, start, ref_date)
+        if df is not None and len(df) >= 30:
+            df = df.sort_values('trade_date').reset_index(drop=True)
+            df = df[df['trade_date'] <= ref_date]
+            h = df['high'].astype(float)
+            l = df['low'].astype(float)
+            c = df['close'].astype(float)
+            up = h.diff()
+            dn = -l.diff()
+            plus_dm = ((up > dn) & (up > 0)) * up
+            minus_dm = ((dn > up) & (dn > 0)) * dn
+            tr = pd.concat([(h - l), (h - c.shift()).abs(), (l - c.shift()).abs()],
+                           axis=1).max(axis=1)
+            atr = tr.ewm(alpha=1 / 14, adjust=False).mean()
+            pdi = 100 * plus_dm.ewm(alpha=1 / 14, adjust=False).mean() / atr
+            mdi = 100 * minus_dm.ewm(alpha=1 / 14, adjust=False).mean() / atr
+            dx = 100 * (pdi - mdi).abs() / (pdi + mdi).replace(0, 1)
+            adx = dx.ewm(alpha=1 / 14, adjust=False).mean()
+            val = float(adx.iloc[-1])
+    except Exception:
+        val = None
+    _index_adx_cache[key] = val
+    return val
+
+
+def _choppy_gate(ref_date: str) -> bool:
+    """True when FLOW_CHOPPY_ADX says this ref_date is a choppy market (no NEW picks)."""
+    if not FLOW_CHOPPY_ADX:
+        return False
+    adx = _index_adx14(ref_date)
+    if adx is None:
+        return False
+    return adx < FLOW_CHOPPY_ADX
 
 
 def _write_output(df: pd.DataFrame) -> None:

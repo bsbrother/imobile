@@ -2499,6 +2499,28 @@ class OrderAnalyzer:
         timeline: List[Dict[str, Any]] = []
         cumulative_realized_pnl = 0.0
 
+        # Hedge overlay (opt-in, via HEDGE_ENABLED=1): a short-index P&L added to the
+        # long book's realized equity. Lookahead-safe (signal from prior close; settled at
+        # day close). The long book's daily report_orders are unaffected — this only lifts
+        # the period-report equity/return.
+        _hedge_overlay = None
+        if os.getenv('HEDGE_ENABLED', '').strip().lower() in ('1', 'true', 'yes'):
+            try:
+                from backtest.analysis.hedge import (
+                    HedgeOverlay, HEDGE_INDEX, HEDGE_TRIGGER, HEDGE_RATIO, HEDGE_COST_ANNUAL,
+                )
+                _hedge_overlay = HedgeOverlay(HEDGE_INDEX, start_date, end_date,
+                                              HEDGE_RATIO, HEDGE_TRIGGER,
+                                              HEDGE_COST_ANNUAL, INITIAL_CASH)
+                logger.info(
+                    f"[hedge] enabled: short {HEDGE_INDEX} ratio={HEDGE_RATIO} "
+                    f"trigger={HEDGE_TRIGGER} cost_apr={HEDGE_COST_ANNUAL:.0%} "
+                    f"short_days={_hedge_overlay.short_days}"
+                )
+            except Exception as _he:  # noqa: BLE001 — a hedge failure must not break the run
+                logger.warning(f"[hedge] disabled: {_he}")
+                _hedge_overlay = None
+
         def get_holdings_on_date(date: str) -> Dict[str, Dict]:
             """Get holdings snapshot from database for a specific date."""
             holdings = {}
@@ -2658,8 +2680,9 @@ class OrderAnalyzer:
                 holdings, trading_day
             )
 
-            # Calculate total P&L
-            total_pnl = cumulative_realized_pnl + unrealized_pnl
+            # Calculate total P&L (long book + hedge overlay)
+            hedge_pnl = _hedge_overlay.cumulative_pnl(trading_day) if _hedge_overlay is not None else 0.0
+            total_pnl = cumulative_realized_pnl + unrealized_pnl + hedge_pnl
             portfolio_value = INITIAL_CASH + total_pnl
 
             # Count all transactions (buy + sell) for this day
@@ -2685,6 +2708,7 @@ class OrderAnalyzer:
                 'total_held_market_value': total_held_market_value,
                 'portfolio_value': portfolio_value,
                 'positions_count': len(holdings),
+                'hedge_pnl': hedge_pnl,
             })
 
         if not timeline:

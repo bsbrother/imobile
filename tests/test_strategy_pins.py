@@ -21,9 +21,9 @@ def test_the_shipped_flow_default_is_the_measured_winner():
     env = {}
     pins = engine.apply_strategy_pins(FLOW, env)
     assert pins == {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '2', 'FLOW_SKIP_REGIMES': 'bear',
-                    'FLOW_CHOPPY_ADX': '20'}
+                    'FLOW_CHOPPY_ADX': '20', 'HEDGE_ENABLED': '1', 'HEDGE_RATIO': '0.5'}
     assert env == {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '2', 'FLOW_SKIP_REGIMES': 'bear',
-                   'FLOW_CHOPPY_ADX': '20'}
+                   'FLOW_CHOPPY_ADX': '20', 'HEDGE_ENABLED': '1', 'HEDGE_RATIO': '0.5'}
 
 
 def test_size4_variant_keeps_the_gate_off():
@@ -37,7 +37,7 @@ def test_an_explicit_override_always_wins():
     env = {'FLOW_MAX_DD20': '0', 'FLOW_SIZE_SLOTS': '12'}
     engine.apply_strategy_pins(FLOW, env)
     assert env == {'FLOW_MAX_DD20': '0', 'FLOW_SIZE_SLOTS': '12', 'FLOW_SKIP_REGIMES': 'bear',
-                   'FLOW_CHOPPY_ADX': '20'}
+                   'FLOW_CHOPPY_ADX': '20', 'HEDGE_ENABLED': '1', 'HEDGE_RATIO': '0.5'}
 
 
 def test_other_strategies_are_untouched():

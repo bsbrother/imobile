@@ -370,8 +370,15 @@ STRATEGY_PINS = {
     # win 14% (mean -2642) vs 43% (mean +227). Full book: +52.66%/-7.98% vs +49.23%/-12.43%
     # without it — March -8.15->+0.46, Sep -6.47->0, Jul -0.34->+1.10 (Aug untouched, Apr -11.1pp
     # cost). env FLOW_MAX_DD20=<n> / FLOW_CHOPPY_ADX=<n> / FLOW_SKIP_REGIMES= override.
+    # Plus a short-index hedge overlay (backtest/analysis/hedge.py): HEDGE_ENABLED=1 +
+    # HEDGE_RATIO=0.5 short CSI1000 (000852.SH) on the MA5<MA20 death-cross trigger while the
+    # book is risk-off, marked to market daily at 6%/yr cost. 2026 ladder (costs, bear, dd20=2,
+    # choppy20): ratio 0.25 -> +56.90%, 0.5 -> +61.15%/-7.36%, unhedged +52.66%/-7.98%. The
+    # overlay edge is crash-dependent (Sep-Oct); override one-shot with env HEDGE_ENABLED=0 /
+    # HEDGE_RATIO=n.
     'ts_7AZ_96MA_flow_review': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '2',
-                                'FLOW_SKIP_REGIMES': 'bear', 'FLOW_CHOPPY_ADX': '20'},
+                                'FLOW_SKIP_REGIMES': 'bear', 'FLOW_CHOPPY_ADX': '20',
+                                'HEDGE_ENABLED': '1', 'HEDGE_RATIO': '0.5'},
     'ts_7AZ_96MA_flow_review_size4': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '0'},
     'ts_7AZ_96MA_flow_review_dd20': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '5'},
     # The multi-session book: same selection, different exit contract. Applied in the engine

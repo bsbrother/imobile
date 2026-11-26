@@ -128,6 +128,18 @@ FLOW_RISE20_SKIP = float(os.getenv('FLOW_RISE20_SKIP', '0') or 0)
 # September's entries were all ADX<20 and lost -56.8k. Opt-in; set 20 to enable.
 FLOW_CHOPPY_ADX = float(os.getenv('FLOW_CHOPPY_ADX', '0') or 0)
 
+# ── 神奇九转 (TD Sequential 9) BEAR-TOP gate: skip new entries on "high nine"
+# while the index is BELOW its MA96 ────────────────────────────────────────────
+# Article: "一个适合熊市的指标：神奇九转" (ETF之家). A "high nine" = 9 consecutive
+# closes above close[4 bars ago] = overbought exhaustion. 0 = off. On the 2026
+# CSI1000 the high-nine precedes -6.1% (20d) / -14.4% (60d) vs -1.7% / -3.8%
+# unconditional — but only when it fires BELOW MA96 (bear-market rally exhaustion):
+# 8/13-8/18 were the only such sessions in 2026, right at the August top (the one
+# remaining negative month). Above MA96 (4/20, 6/25) the high-nine sat in real
+# uptrends where the book made +18.8% / +5.7% — gating those would destroy profit.
+# So this gate is deliberately gated on close<MA96: surgical, August-only.
+FLOW_HIGH9_SKIP = int(os.getenv('FLOW_HIGH9_SKIP', '0') or 0)
+
 # ── V2.1 LEVER 1: extension cap (env-gated, default OFF = baseline) ────
 # Evidence (2026-09 backtest analysis, 1351 picks): picks that had ALREADY run
 # >100% in the prior 60 trading days carry a 19.3% chance of -15% within 10
@@ -697,6 +709,10 @@ def _apply_flow_filter_v2(df: pd.DataFrame, ref_date: str) -> pd.DataFrame:
         logger.info(f"[ts_7AZ_96MA_flow_v2] CHOPPY gate (index ADX14 {_index_adx14(ref_date):.1f} < "
                     f"{FLOW_CHOPPY_ADX:.0f}) -> 0 candidates on {ref_date}")
         return df.iloc[0:0]
+    if _high9_gate(ref_date):
+        logger.info(f"[ts_7AZ_96MA_flow_v2] HIGH-NINE gate (CSI1000 神奇九转 high nine below "
+                    f"MA96) -> 0 candidates on {ref_date}")
+        return df.iloc[0:0]
     inst = _load_lhb_inst()
     if inst.empty:
         logger.warning("[ts_7AZ_96MA_flow_v2] no LHB data -> passthrough")
@@ -1067,6 +1083,46 @@ def _choppy_gate(ref_date: str) -> bool:
     if adx is None:
         return False
     return adx < FLOW_CHOPPY_ADX
+
+
+_high9_cache = {}
+
+
+def _index_high9_below_ma96(ref_date: str) -> bool:
+    """True when CSI1000 shows a 'high nine' (神奇九转) AND sits below its MA96.
+
+    A high nine = >=9 consecutive closes above close[4 bars ago] (overbought
+    exhaustion). Below MA96 = a bear-market rally, the kind the article says the
+    indicator is designed to catch. Lookahead-safe (OHLCV truncated at ref_date);
+    cached per ref_date.
+    """
+    if ref_date in _high9_cache:
+        return _high9_cache[ref_date]
+    val = False
+    try:
+        start = get_trading_days_before(ref_date, 200)
+        df = data_provider.get_index_data(CSI1000, start, ref_date)
+        if df is not None and len(df) >= 100:
+            df = df.sort_values('trade_date').reset_index(drop=True)
+            df = df[df['trade_date'] <= ref_date]
+            c = df['close'].astype(float)
+            ma96 = c.rolling(96).mean()
+            hi = (c > c.shift(4)).fillna(False)
+            run = 0
+            for v in hi:
+                run = run + 1 if bool(v) else 0
+            val = bool(run >= 9 and c.iloc[-1] < ma96.iloc[-1])
+    except Exception:
+        val = False
+    _high9_cache[ref_date] = val
+    return val
+
+
+def _high9_gate(ref_date: str) -> bool:
+    """True when FLOW_HIGH9_SKIP says this ref_date is bear-market high-nine exhaustion."""
+    if not FLOW_HIGH9_SKIP:
+        return False
+    return _index_high9_below_ma96(ref_date)
 
 
 def _write_output(df: pd.DataFrame) -> None:

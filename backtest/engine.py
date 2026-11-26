@@ -376,9 +376,17 @@ STRATEGY_PINS = {
     # choppy20): ratio 0.25 -> +56.90%, 0.5 -> +61.15%/-7.36%, unhedged +52.66%/-7.98%. The
     # overlay edge is crash-dependent (Sep-Oct); override one-shot with env HEDGE_ENABLED=0 /
     # HEDGE_RATIO=n.
+    # Plus the 神奇九转 bear-top gate (FLOW_HIGH9_SKIP=1): skip NEW entries when CSI1000 shows
+    # a "high nine" (9 consecutive closes above close[4]) AND sits below MA96 — bear-market
+    # rally exhaustion. 2026 it fired only 8/13-8/18 (the August top; ADX 26-30 there so the
+    # choppy gate missed it). Same-panel A/B vs gate off: +61.73% -> +67.15%, and the entire
+    # gain is August (-5.26% -> -1.92%, +3.34pp) compounding through Sep-Oct; every other month
+    # is identical. Above-MA96 high-nines (4/20, 6/25) are left alone — those were real
+    # uptrends. env FLOW_HIGH9_SKIP=0 disables.
     'ts_7AZ_96MA_flow_review': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '2',
                                 'FLOW_SKIP_REGIMES': 'bear', 'FLOW_CHOPPY_ADX': '20',
-                                'HEDGE_ENABLED': '1', 'HEDGE_RATIO': '0.5'},
+                                'HEDGE_ENABLED': '1', 'HEDGE_RATIO': '0.5',
+                                'FLOW_HIGH9_SKIP': '1'},
     'ts_7AZ_96MA_flow_review_size4': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '0'},
     'ts_7AZ_96MA_flow_review_dd20': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '5'},
     # The multi-session book: same selection, different exit contract. Applied in the engine

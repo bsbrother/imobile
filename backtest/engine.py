@@ -130,6 +130,35 @@ configure_logger(log_level=LOG_LEVEL, log_path=LOG_PATH)
 global_cm = ConfigManager(config_file=CONFIG_FILE)
 MAX_POSITIONS = global_cm.get('trading_rules.position_sizing.max_positions', 10)
 INITIAL_CASH = global_cm.get('portfolio_config.initial_cash', 600000)
+
+# ── Hedge-overlay accounting for the DAILY reports ──────────────────────────
+# The hedge P&L (backtest/analysis/hedge.py) is settled cash; it must be visible in the
+# per-session "True Total Portfolio Value" that result_backtest.py rebuilds from, not only in
+# the period report. Without this the two tools disagree (58.66% long-book vs 67.15% hedged).
+# Set once per run (see _HEDGE_WINDOW in the run function); 0.0 when HEDGE_ENABLED is off.
+_HEDGE_WINDOW = None
+_HEDGE_OVERLAY_RUN = None
+
+
+def _hedge_pnl_for(date: str) -> float:
+    """Cumulative hedge-overlay P&L up to `date` (0.0 when HEDGE_ENABLED is off)."""
+    global _HEDGE_OVERLAY_RUN
+    if os.getenv('HEDGE_ENABLED', '').strip().lower() not in ('1', 'true', 'yes'):
+        return 0.0
+    if _HEDGE_WINDOW is None:
+        return 0.0
+    if _HEDGE_OVERLAY_RUN is None:
+        try:
+            from backtest.analysis.hedge import (
+                HedgeOverlay, HEDGE_INDEX, HEDGE_TRIGGER, HEDGE_RATIO, HEDGE_COST_ANNUAL,
+            )
+            _HEDGE_OVERLAY_RUN = HedgeOverlay(
+                HEDGE_INDEX, _HEDGE_WINDOW[0], _HEDGE_WINDOW[1],
+                HEDGE_RATIO, HEDGE_TRIGGER, HEDGE_COST_ANNUAL, INITIAL_CASH,
+            )
+        except Exception:
+            return 0.0
+    return _HEDGE_OVERLAY_RUN.cumulative_pnl(date)
 # Real A-share retail commission is ~0.025% (min ¥5). The shipped 0.00341% was a placeholder; keep
 # the historical value as the default so pinned runs still reproduce, and let a realism pass ask
 # for the real one: `env COMMISSION_RATE=0.00025`.
@@ -2392,7 +2421,7 @@ class OrderAnalyzer:
             f.write(f"**Market Pattern:** {self.smart_orders_data['market_pattern']}\n")
             f.write("**T+1 Compliance:** ✓ Enforced\n\n")
 
-            total_cumulative_realized_pnl = cumulative_realized_pnl + total_pnl
+            total_cumulative_realized_pnl = cumulative_realized_pnl + total_pnl + _hedge_pnl_for(date)
             current_portfolio_nav = INITIAL_CASH + total_cumulative_realized_pnl
             cash_remaining = current_portfolio_nav - total_invested
 
@@ -3183,6 +3212,8 @@ def pick_orders_trading(start_date: Optional[str]=None, end_date: Optional[str]=
     end_date = convert_trade_date(end_date)
     if start_date > end_date: # pyright: ignore
         end_date = start_date
+    global _HEDGE_WINDOW
+    _HEDGE_WINDOW = (start_date, end_date)
     analyzer = None
     logger.info(f"Starting picking from {start_date} to {end_date}...")
     

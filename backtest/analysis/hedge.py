@@ -83,4 +83,14 @@ class HedgeOverlay:
     def cumulative_pnl(self, date: str) -> float:
         if not self.enabled:
             return 0.0
-        return self._pnl.get(str(date), 0.0)
+        d = str(date)
+        if d in self._pnl:
+            return self._pnl[d]
+        # Date beyond the available index data (provider lag / non-published days): carry
+        # forward the last known cumulative P&L instead of snapping to 0 — returning 0 faked a
+        # ¥63,750 loss on 2026-11-26/27 when CSI1000 data only ran through 11-25.
+        if self._pnl:
+            last = max(self._pnl)
+            if d > last:
+                return self._pnl[last]
+        return 0.0

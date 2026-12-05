@@ -173,6 +173,7 @@ class SQLiteDataCache:
             # Multi-day request - build from individual daily records
             if start_date and end_date:
                 daily_dfs = []
+                found_dates: set[str] = set()
                 trade_dates = get_trading_days_between(start_date, end_date)
 
                 with sqlite3.connect(self.db_path) as conn:
@@ -192,15 +193,31 @@ class SQLiteDataCache:
                             data_blob = result[0]
                             df = pickle.loads(_decompress_blob(data_blob))
                             daily_dfs.append(df)
+                            found_dates.add(str(trade_date))
 
-                # Verify we have all required trading days
-                if daily_dfs and len(daily_dfs) >= len(trade_dates) * 0.90:  # Allow 10% margin for missing APIs/holidays
+                # Verify we have all required trading days.
+                #
+                # The 10% slack exists for genuine holes (suspensions, listing
+                # dates), but it must NEVER excuse a missing newest bar. A range
+                # that is 95% complete because the most recent sessions are
+                # absent used to be served as a cache hit, so the live path
+                # silently priced today's plan off a week-old close: on
+                # 2026-12-04 the picker saw 603893 at ¥233 (12-02) instead of
+                # ¥220 (12-03), and the pullback limit it derived never filled.
+                # If the tail is missing, treat the range as a cache miss and
+                # let the provider fetch it.
+                has_fresh_tail = bool(trade_dates) and str(trade_dates[-1]) in found_dates
+                if daily_dfs and has_fresh_tail and len(daily_dfs) >= len(trade_dates) * 0.90:
                     combined_df = dfs_concat(daily_dfs, ignore_index=True)
                     combined_df = combined_df.sort_values('trade_date').reset_index(drop=True)
                     logger.debug(f"Built from daily cache: {key} ({len(daily_dfs)} days)")
                     return combined_df
                 elif daily_dfs:
-                    logger.debug(f"Partial cache hit for {key} (found {len(daily_dfs)}, expected {len(trade_dates)}). Forcing cache miss.")
+                    reason = ("missing latest bar" if not has_fresh_tail
+                              else "too many holes")
+                    logger.debug(
+                        f"Partial cache hit for {key} (found {len(daily_dfs)}, "
+                        f"expected {len(trade_dates)}, {reason}). Forcing cache miss.")
 
             logger.debug(f"Cache miss: {key}")
             return None

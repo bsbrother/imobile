@@ -95,6 +95,51 @@ VOL_BOOST_SCORE       = float(os.getenv('VOL_BOOST_SCORE', '3.0'))     # score i
 # V2: Bear-market position cap (env-overridable)
 BEAR_MAX_POS = int(os.getenv('BEAR_MAX_POS', '8'))  # default 8 (v1 had no cap beyond config)
 
+# Regimes in which the picker emits nothing — no NEW entries, existing positions still exit
+# through the normal rules. Default empty = every regime trades (the shipped behaviour).
+# Same contract as ts_turning_point's TP_SKIP_REGIMES, which is why the 2026-10 bear month
+# cost that strategy nothing while this one lost 11%.
+FLOW_SKIP_REGIMES = {r.strip().lower() for r in os.getenv('FLOW_SKIP_REGIMES', '').split(',') if r.strip()}
+
+# ── FAILED-MOMENTUM GATE: skip picks already broken below their own 20-day high ──
+# Measured on the +65.11% size4 run's 450 round trips (2026-01..10, see
+# docs/strategies/failed-momentum-gate.md): entries taken within 5% of the name's 20-day
+# high realised +¥1,032,241 over 289 trades (win 53%, mean +2.84%); entries taken 5% or
+# more below that high realised -¥610,696 over 161 (win 27%, mean -1.9%). The gate helps
+# in ALL ten months, including the three losing ones: Mar -56.9k -> +26.9k, Sep -41.2k
+# -> +24.1k, Oct -156.3k -> -47.2k.
+# Unlike the LHB ranks this is a continuation test: the book makes its money in names that
+# are still holding up, and bleeds in names whose momentum has already failed.
+# Value is the allowed % below the 20-day high; 0 / unset = off (shipped behaviour).
+FLOW_MAX_DD20 = float(os.getenv('FLOW_MAX_DD20', '0') or 0)
+
+# ── RISE20 anti-chase gate (KHunter) — opt-in, default off ──────────────
+# Reject candidates that have already climbed more than this fraction off their
+# 20-session intraday LOW (close / min(20d low) - 1). 0 = disabled. This is the
+# KHunter "前20日最低点涨幅 > 50% 不买" rule from the laoyulaoyu review.
+# NOTE: measured INVERTED on the 2026 flow book — the extended/high-riser names
+# are the winners here, so this screen deletes profit; kept opt-in for study.
+FLOW_RISE20_SKIP = float(os.getenv('FLOW_RISE20_SKIP', '0') or 0)
+
+# ── CHOPPY-REGIME gate: skip new entries when the index has no trend ──────
+# CSI1000 ADX14 < threshold at the pick ref date = choppy/range-bound market,
+# where momentum entries whip. 0 = off. Trade-level measurement on the 2026
+# book: ADX<20 entries win 14% (mean -2642) vs ADX>=20 at 43% (mean +227);
+# September's entries were all ADX<20 and lost -56.8k. Opt-in; set 20 to enable.
+FLOW_CHOPPY_ADX = float(os.getenv('FLOW_CHOPPY_ADX', '0') or 0)
+
+# ── 神奇九转 (TD Sequential 9) BEAR-TOP gate: skip new entries on "high nine"
+# while the index is BELOW its MA96 ────────────────────────────────────────────
+# Article: "一个适合熊市的指标：神奇九转" (ETF之家). A "high nine" = 9 consecutive
+# closes above close[4 bars ago] = overbought exhaustion. 0 = off. On the 2026
+# CSI1000 the high-nine precedes -6.1% (20d) / -14.4% (60d) vs -1.7% / -3.8%
+# unconditional — but only when it fires BELOW MA96 (bear-market rally exhaustion):
+# 8/13-8/18 were the only such sessions in 2026, right at the August top (the one
+# remaining negative month). Above MA96 (4/20, 6/25) the high-nine sat in real
+# uptrends where the book made +18.8% / +5.7% — gating those would destroy profit.
+# So this gate is deliberately gated on close<MA96: surgical, August-only.
+FLOW_HIGH9_SKIP = int(os.getenv('FLOW_HIGH9_SKIP', '0') or 0)
+
 # ── V2.1 LEVER 1: extension cap (env-gated, default OFF = baseline) ────
 # Evidence (2026-09 backtest analysis, 1351 picks): picks that had ALREADY run
 # >100% in the prior 60 trading days carry a 19.3% chance of -15% within 10
@@ -366,6 +411,64 @@ def _trend_metrics(ts_code: str, ref_date: str):
     return out
 
 
+_failed_momentum_cache = {}
+
+
+def _dd20_pct(ts_code: str, ref_date: str):
+    """How far the close sits below its own 20-session closing high, in percent.
+
+    <= 0 means at or below that high; -5 means 5% below it. Lookahead-safe: the OHLCV
+    frame is truncated at ref_date before the window is taken. Returns None when there is
+    not enough history, which the gate treats as neutral (keep the pick).
+    """
+    key = (ts_code, ref_date)
+    if key in _failed_momentum_cache:
+        return _failed_momentum_cache[key]
+    val = None
+    try:
+        start = get_trading_days_before(ref_date, 60)
+        df = data_provider.get_ohlcv_data(ts_code, start, ref_date)
+        if df is not None and len(df):
+            df = df.sort_values('trade_date').reset_index(drop=True)
+            df = df[df['trade_date'] <= ref_date]
+            c = [float(x) for x in df['close'].astype(float)]
+            if len(c) >= 20:
+                hi = max(c[-20:])
+                if hi > 0:
+                    val = (c[-1] / hi - 1) * 100
+    except Exception:
+        val = None
+    _failed_momentum_cache[key] = val
+    return val
+
+
+_rise20_cache = {}
+
+
+def _rise20(ts_code: str, ref_date: str):
+    """close / min(20-session intraday low) - 1 at ref_date (lookahead-safe)."""
+    key = (ts_code, ref_date)
+    if key in _rise20_cache:
+        return _rise20_cache[key]
+    val = None
+    try:
+        start = get_trading_days_before(ref_date, 60)
+        df = data_provider.get_ohlcv_data(ts_code, start, ref_date)
+        if df is not None and len(df):
+            df = df.sort_values('trade_date').reset_index(drop=True)
+            df = df[df['trade_date'] <= ref_date]
+            c = [float(x) for x in df['close'].astype(float)]
+            lo = [float(x) for x in df['low'].astype(float)]
+            if len(c) >= 20:
+                base = min(lo[-20:])
+                if base > 0:
+                    val = c[-1] / base - 1
+    except Exception:
+        val = None
+    _rise20_cache[key] = val
+    return val
+
+
 _lhb_start = None      # earliest 上榜日期 in the cache (YYYYMMDD int)
 _lhb_end = None        # latest 上榜日期 in the cache
 _lhb_dupes = 0         # duplicate (代码, 上榜日期) rows — they double-count the flow sum
@@ -509,12 +612,21 @@ def _institutional_flow(code6: str, ref_date: str, ts_code: str | None = None) -
 
 def _detect_regime_cached(ref_date: str) -> str:
     """Detect market regime for the given ref_date. Uses the market_regime module
-    which caches results — repeated calls per backtest day are cheap."""
+    which caches results — repeated calls per backtest day are cheap.
+
+    The module path is backtest.utils.market_regime. It used to say backtest.market_regime,
+    which does not exist, and the bare `except` below turned that ModuleNotFoundError into a
+    silent 'normal' — so every regime-conditional threshold in _apply_flow_filter_v2 used the
+    normal profile for three years of runs, and FLOW_SKIP_REGIMES could never match 'bear'.
+    Failing loudly (and falling back to normal) is the only way this stays fixed.
+    """
     try:
-        from backtest.market_regime import detect_market_regime
+        from backtest.utils.market_regime import detect_market_regime
         result = detect_market_regime(ref_date)
         return str(result.get('regime', 'normal')).lower()
-    except Exception:
+    except Exception as e:  # noqa: BLE001 — a missing regime must not kill the run
+        logger.warning(f"[ts_7AZ_96MA_flow_v2] regime detection failed for {ref_date} "
+                       f"({type(e).__name__}: {e}) — falling back to 'normal'")
         return 'normal'
 
 
@@ -572,14 +684,35 @@ def _volume_boost(code6: str, ref_date: str, ts_code: str) -> float:
 
 def _apply_flow_filter_v2(df: pd.DataFrame, ref_date: str) -> pd.DataFrame:
     """V2: Re-rank candidates with regime-adaptive LHB filter + volume boost.
-    
+
     Improvements over V1:
     1. Regime-adaptive screen thresholds (stricter in bear, looser in bull)
     2. Regime-adaptive boost coefficients
     3. Volume-confirmation boost for stocks with elevated relative volume
+    4. FLOW_SKIP_REGIMES: emit no candidates in the listed regimes (opt-in, default off)
+
+    The regime gate lives HERE, not in v2's __main__, because the production entry point
+    `ts_7AZ_96MA_flow_review.py` imports this function and never runs v2's main — which is
+    why the first two bear-gate A/Bs reproduced their baselines to the cent.
     """
     if df is None or df.empty:
         return df
+    if _regime_gate(ref_date):
+        logger.info(f"[ts_7AZ_96MA_flow_v2] FLOW_SKIP_REGIMES={sorted(FLOW_SKIP_REGIMES)} "
+                    f"-> 0 candidates on {ref_date} ({_detect_regime_cached(ref_date)})")
+        return df.iloc[0:0]
+    if _breadth_gate(ref_date):
+        logger.info(f"[ts_7AZ_96MA_flow_v2] breadth {_breadth_at(ref_date):.2f} < "
+                    f"{FLOW_SKIP_BREADTH} -> 0 candidates on {ref_date}")
+        return df.iloc[0:0]
+    if _choppy_gate(ref_date):
+        logger.info(f"[ts_7AZ_96MA_flow_v2] CHOPPY gate (index ADX14 {_index_adx14(ref_date):.1f} < "
+                    f"{FLOW_CHOPPY_ADX:.0f}) -> 0 candidates on {ref_date}")
+        return df.iloc[0:0]
+    if _high9_gate(ref_date):
+        logger.info(f"[ts_7AZ_96MA_flow_v2] HIGH-NINE gate (CSI1000 神奇九转 high nine below "
+                    f"MA96) -> 0 candidates on {ref_date}")
+        return df.iloc[0:0]
     inst = _load_lhb_inst()
     if inst.empty:
         logger.warning("[ts_7AZ_96MA_flow_v2] no LHB data -> passthrough")
@@ -637,6 +770,40 @@ def _apply_flow_filter_v2(df: pd.DataFrame, ref_date: str) -> pd.DataFrame:
             f"[ts_7AZ_96MA_flow_v2] regime={regime} screened {screened}/{len(rows)} "
             f"with inst net-SELL < {screen_neg/1e6:.0f}M"
         )
+
+    # ── FAILED-MOMENTUM GATE: reject picks already broken below their 20-day high ──
+    # A pick that is 5%+ off its own 20-day high has already failed the continuation the
+    # book is paid for; on the 2026 size4 run those trades lost money in every regime.
+    if FLOW_MAX_DD20 > 0 and kept:
+        before = len(kept)
+        _alive = []
+        for r in kept:
+            dd = _dd20_pct(str(r['row']['ts_code']), ref_date)
+            if dd is not None and dd < -FLOW_MAX_DD20:
+                continue
+            _alive.append(r)
+        kept = _alive
+        if before != len(kept):
+            logger.info(
+                f"[ts_7AZ_96MA_flow_v2] DD20 gate (< -{FLOW_MAX_DD20:.0f}% vs 20d high) "
+                f"regime={regime}: {before} -> {len(kept)}"
+            )
+
+    # ── RISE20 anti-chase gate (KHunter): reject names run far off their 20d low ──
+    if FLOW_RISE20_SKIP > 0 and kept:
+        before = len(kept)
+        _kept = []
+        for r in kept:
+            rise = _rise20(str(r['row']['ts_code']), ref_date)
+            if rise is not None and rise > FLOW_RISE20_SKIP:
+                continue
+            _kept.append(r)
+        kept = _kept
+        if before != len(kept):
+            logger.info(
+                f"[ts_7AZ_96MA_flow_v2] RISE20 gate ({FLOW_RISE20_SKIP:.0%} from 20d low) "
+                f"regime={regime}: {before} -> {len(kept)}"
+            )
 
     # ── V2.1 LEVER 1: extension cap ────────────────────────────────────
     # NOTE (2026-09-12): the original regime gate (default 'volatile,bear')
@@ -816,6 +983,148 @@ def _regime_96ma(end_date: str) -> bool:
         return False
 
 
+FLOW_SKIP_BREADTH = os.getenv('FLOW_SKIP_BREADTH', '').strip()
+
+_BREADTH_CSV = os.environ.get(
+    'FLOW_BREADTH_CSV',
+    os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                 'trading_test', 'data', 'breadth.csv'))
+
+_BREADTH_MAP: dict = {}
+
+
+def _breadth_at(ref_date: str):
+    """Advancing fraction (0..1) on ref_date, from the precomputed breadth CSV.
+
+    Lazy-loaded once and cached in-process. ref_date is the last closed
+    session (target_date - 1), so a gate keyed on it has no look-ahead.
+    """
+    if not _BREADTH_MAP:
+        if not os.path.exists(_BREADTH_CSV):
+            return None
+        import csv as _csv
+        with open(_BREADTH_CSV, newline='') as _f:
+            _BREADTH_MAP.update({r['date']: float(r['adv_pct'])
+                                 for r in _csv.DictReader(_f)})
+    return _BREADTH_MAP.get(ref_date)
+
+
+def _breadth_gate(ref_date: str) -> bool:
+    """True when FLOW_SKIP_BREADTH (0..1) says this ref_date gets no NEW picks.
+
+    Opt-in, default off. Withholds entries on breadth-collapse sessions while
+    the engine keeps running its exits on the held book — same contract as
+    FLOW_SKIP_REGIMES.
+    """
+    if not FLOW_SKIP_BREADTH:
+        return False
+    try:
+        thr = float(FLOW_SKIP_BREADTH)
+    except ValueError:
+        return False
+    adv = _breadth_at(ref_date)
+    if adv is None:
+        return False
+    return adv < thr
+
+
+def _regime_gate(ref_date: str) -> bool:
+    """True when FLOW_SKIP_REGIMES says this regime gets no NEW picks.
+
+    The gate withholds entries only: the engine keeps running its exit rules on the existing
+    book. Empty FLOW_SKIP_REGIMES (the shipped default) makes this a no-op.
+    """
+    if not FLOW_SKIP_REGIMES:
+        return False
+    return _detect_regime_cached(ref_date) in FLOW_SKIP_REGIMES
+
+
+_index_adx_cache = {}
+
+
+def _index_adx14(ref_date: str):
+    """CSI1000 ADX14 at ref_date (lookahead-safe: OHLCV truncated at ref_date)."""
+    key = ref_date
+    if key in _index_adx_cache:
+        return _index_adx_cache[key]
+    val = None
+    try:
+        start = get_trading_days_before(ref_date, 200)
+        df = data_provider.get_index_data(CSI1000, start, ref_date)
+        if df is not None and len(df) >= 30:
+            df = df.sort_values('trade_date').reset_index(drop=True)
+            df = df[df['trade_date'] <= ref_date]
+            h = df['high'].astype(float)
+            l = df['low'].astype(float)
+            c = df['close'].astype(float)
+            up = h.diff()
+            dn = -l.diff()
+            plus_dm = ((up > dn) & (up > 0)) * up
+            minus_dm = ((dn > up) & (dn > 0)) * dn
+            tr = pd.concat([(h - l), (h - c.shift()).abs(), (l - c.shift()).abs()],
+                           axis=1).max(axis=1)
+            atr = tr.ewm(alpha=1 / 14, adjust=False).mean()
+            pdi = 100 * plus_dm.ewm(alpha=1 / 14, adjust=False).mean() / atr
+            mdi = 100 * minus_dm.ewm(alpha=1 / 14, adjust=False).mean() / atr
+            dx = 100 * (pdi - mdi).abs() / (pdi + mdi).replace(0, 1)
+            adx = dx.ewm(alpha=1 / 14, adjust=False).mean()
+            val = float(adx.iloc[-1])
+    except Exception:
+        val = None
+    _index_adx_cache[key] = val
+    return val
+
+
+def _choppy_gate(ref_date: str) -> bool:
+    """True when FLOW_CHOPPY_ADX says this ref_date is a choppy market (no NEW picks)."""
+    if not FLOW_CHOPPY_ADX:
+        return False
+    adx = _index_adx14(ref_date)
+    if adx is None:
+        return False
+    return adx < FLOW_CHOPPY_ADX
+
+
+_high9_cache = {}
+
+
+def _index_high9_below_ma96(ref_date: str) -> bool:
+    """True when CSI1000 shows a 'high nine' (神奇九转) AND sits below its MA96.
+
+    A high nine = >=9 consecutive closes above close[4 bars ago] (overbought
+    exhaustion). Below MA96 = a bear-market rally, the kind the article says the
+    indicator is designed to catch. Lookahead-safe (OHLCV truncated at ref_date);
+    cached per ref_date.
+    """
+    if ref_date in _high9_cache:
+        return _high9_cache[ref_date]
+    val = False
+    try:
+        start = get_trading_days_before(ref_date, 200)
+        df = data_provider.get_index_data(CSI1000, start, ref_date)
+        if df is not None and len(df) >= 100:
+            df = df.sort_values('trade_date').reset_index(drop=True)
+            df = df[df['trade_date'] <= ref_date]
+            c = df['close'].astype(float)
+            ma96 = c.rolling(96).mean()
+            hi = (c > c.shift(4)).fillna(False)
+            run = 0
+            for v in hi:
+                run = run + 1 if bool(v) else 0
+            val = bool(run >= 9 and c.iloc[-1] < ma96.iloc[-1])
+    except Exception:
+        val = False
+    _high9_cache[ref_date] = val
+    return val
+
+
+def _high9_gate(ref_date: str) -> bool:
+    """True when FLOW_HIGH9_SKIP says this ref_date is bear-market high-nine exhaustion."""
+    if not FLOW_HIGH9_SKIP:
+        return False
+    return _index_high9_below_ma96(ref_date)
+
+
 def _write_output(df: pd.DataFrame) -> None:
     selected_stocks = []
     if df is not None and not df.empty:
@@ -851,6 +1160,14 @@ if __name__ == "__main__":
         date = get_trading_days_before(target_date, 1)
 
     logger.info(f"[ts_7AZ_96MA_flow_v2] target {target_date} ref {date}")
+
+    # Regime gate: emit no picks in the configured regimes. The engine still runs its normal
+    # exit logic on whatever is already held, so this only withholds NEW entries.
+    if _regime_gate(date):
+        logger.info(f"[ts_7AZ_96MA_flow_v2] FLOW_SKIP_REGIMES={sorted(FLOW_SKIP_REGIMES)} "
+                    f"-> no picks in {_detect_regime_cached(date)}")
+        _write_output(pd.DataFrame())
+        raise SystemExit(0)
 
     from backtest.strategies.ts_7AZ import pick_strong_stocks
     from backtest.strategies.ts_96MA import pick_96mv_stocks

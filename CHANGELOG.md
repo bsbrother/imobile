@@ -2,6 +2,79 @@
 
 Key changes and milestones in iMobile development.
 
+## 2026-11 (ts_7AZ_96MA_flow_review_dd20 — +107.12 % and a smaller drawdown: the failed-momentum gate)
+
+The flow book's three losing months of 2026 did not share a cause. October was a 17/17 bear tape
+it kept buying into; March had **no bear session at all** and lost because individual momentum
+names broke while the index looked fine; September was mostly bear with 16 expired-exit trades at
+-¥60.8k. A regime label cannot see the March case, so the fix had to be about the name, not the tape.
+
+Rejected on the way there, each measured on the run's own 450 round trips:
+
+- **hard stop-loss** 2.5-6 %: -¥38k to -¥96k at every level. It rescues ¥97k of early-cut losses
+  and amputates far more from the right tail.
+- **index tape filter** (CSI300 5-day return < 0): removes ¥115k of losses, but almost all of it is
+  October, and it cuts big April/May/July winners; the 10-day version is worse than doing nothing.
+- **PE/PB/DYR screen**: already rejected earlier on the same book.
+
+What survived is the name's own distance from its 20-day closing high. Entries within 5 % of it:
+289 trades, +¥1,032,241 (mean +2.84 %, win 53 %). Entries 5 %+ below it: 161 trades, -¥610,696
+(mean -1.9 %, win 27 %). The book is paid for continuation and bleeds on broken names.
+
+Shipped as `ts_7AZ_96MA_flow_review_dd20` (the successor to `_size4`), which pins
+`FLOW_SIZE_SLOTS=4` and `FLOW_MAX_DD20=5` and delegates the rest of the pipeline unchanged:
+
+| run | return | maxDD | deployed | final ¥ |
+|---|---|---|---|---|
+| flow_review (regime fixed) | +40.55 % | -20.16 % | 29.3 % | 843,301 |
+| ..._size4 | +65.11 % | -24.33 % | 31.7 % | 990,666 |
+| **..._dd20** | **+107.12 %** | **-14.83 %** | 29.2 % | **1,242,693** |
+
+Every losing month improves (Mar -8.63 % -> -4.26 %, Sep -5.17 % -> -2.37 %, Oct -13.77 % ->
+-10.25 %); April (-14.5 pp) and July (-5.2 pp) pay for it, because April's edge was buying names
+recovering from drawdowns. October remains the worst month: a one-session hold cannot dodge a
+gap-down open, and the bear gate (default off) is the remaining lever.
+
+**The validated config is now the default.** `engine.STRATEGY_PINS` pins `FLOW_SIZE_SLOTS=4` and
+`FLOW_MAX_DD20=5` for `ts_7AZ_96MA_flow_review` (and `FLOW_MAX_DD20=0` for the `_size4` variant),
+applied with `setdefault` in the engine process — where `cli._slot_notional` reads them — so a bare
+run of the plain strategy name reproduces the +107.12 % book and `env FLOW_MAX_DD20=0
+FLOW_SIZE_SLOTS=12` still reverts to the old +40.55 % one for an A/B.
+
+New: `backtest/strategies/ts_7AZ_96MA_flow_review_dd20.py`, `FLOW_MAX_DD20` inside
+`_apply_flow_filter_v2`, `tests/test_flow_dd20_gate.py` + `test_flow_review_dd20.py`, and the
+study tooling (`trading_test/exit_reason_breakdown.py`, `stop_study.py`, `tape_study.py`,
+`extension_study.py`, `dd20_sweep.py`, `monthly_nav.py`).
+
+Also fixed a self-inflicted trap: `.env` may not carry `FLOW_SIZE_SLOTS` inside a strategy
+section. strategy_env deletes a key that only lives in another strategy's section, so the first
+restoration arm silently ran at the 12-slot cap (+40.55 % instead of +65.11 %).
+
+## 2026-11 (ts_7AZ_96MA_flow_review_size4 — the cash-drag fix, shipped as its own strategy)
+
+The flow pipeline funds 2-3 names per session against a 12-slot cap and holds each one session, so
+it ran 2026 at **29.3 % deployed** — 70 % of the account in cash. `FLOW_SIZE_SLOTS=4` divides the
+sizing base by 4 instead of the position cap, same picks and same exits:
+
+| arm | return | maxDD | deployed | median ticket |
+|---|---|---|---|---|
+| flow-review (regime detector fixed) | +40.55 % | −20.16 % | 29.3 % | ¥48.3k |
+| `FLOW_SIZE_SLOTS=6` | +56.43 % | −18.68 % | 29.1 % | ¥93.6k |
+| **`FLOW_SIZE_SLOTS=4` → shipped as `ts_7AZ_96MA_flow_review_size4`** | **+65.11 %** | −24.33 % | 31.7 % | ¥139.5k |
+| size4 + `FLOW_SKIP_REGIMES=bear` | +60.73 % | −12.89 % | 26.1 % | ¥133.1k |
+| size4 + bear gate + `FLOW_MAX_HOLD_DAYS=2` | +63.03 % | −16.80 % | 23.8 % | ¥131.2k |
+| `FLOW_SIZE_SLOTS=3` + 40 % cap + gate | +29.47 % | −19.87 % | 26.6 % | ¥144.0k |
+
+New strategy `backtest/strategies/ts_7AZ_96MA_flow_review_size4.py` pins only that knob and
+delegates the rest to `ts_7AZ_96MA_flow_review.py`; registered in the engine strategy table,
+the argparse source list, the LHB coverage guard and the review allowlist. `FLOW_MAX_POS_PCT`
+(default 0.25) added to the sizing path so a wider concentration cap needs no code change. The
++65.11 % arm's result directory is the only flow run kept in `backtest/results/`; the other ten
+A/B arms are archived in `backtest/_results_pruned_20261106_073506/results_flow_ab.tar.gz`.
+
+Bounded by the honest caveat: the gain is deployment, not alpha — drawdown goes −20.16 % →
+−24.33 %, and the bear gate (default off) buys back 4.4 pp of return for less than half the DD.
+
 ## 2026-11 (ts_switch_momentum measured on a window it never saw — born in-sample, dies out-of-sample)
 
 The momentum switch (delegate each month to whichever arm won the trailing month) was derived
@@ -21,7 +94,7 @@ on 2025-01..2026-09. Replayed on 2024, where the rule had no fitting:
 - Tooling: `trading_test/compare_runs.py` (total/maxDD/monthly from `report_orders_*.md`, works
   on a half-finished run), `trading_test/decompose_switch.py` (arm attribution + oracle regret
   per month), `trading_test/run_switch.sh` (holdout / flatten / **resume**), `ab_2024_arms.sh`,
-  `queue_switch_runs.sh`. `run_switch.sh resume` reuses the schedule, review-state file, panel
+  `queue_switch_runs.sh` (removed 2026-11-13, see `trading_test/INDEX.md`). `run_switch.sh resume` reuses the schedule, review-state file, panel
   cache key and the append-only decisions csv, so a resumed run decides as the original did.
 - Fixed while resuming: a killed switch run re-fired the boundary flatten on its first resumed
   session (mid-month liquidation of a book the boundary had already reset). The trigger now

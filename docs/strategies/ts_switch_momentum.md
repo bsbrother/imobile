@@ -1,5 +1,19 @@
 # ts_switch_momentum — does "run whichever arm has been working" generalise?
 
+> **CORRECTION (2026-11-01): the numbers below were produced by a switch that did not
+> delegate faithfully.** A switch run scopes every arm section out of the environment (its
+> own section is empty), and the engine only restored `MAX_POS_*` for its own limit — it
+> never exported the section to the child that sizes orders. Effect measured afterwards:
+> the "2-slot" turning arm inside the switch bought **¥64,902 per position where the
+> standalone arm bought ¥167,850**, and it also lost the arm's exits (`TAKE_PROFIT_PCT=4%`,
+> `TP_SKIP_REGIMES`, `SL_ENABLED`, `REVIEW_COMPOUND_SIZING` all live in that same section).
+> So the switch was never tested against the arms it claims to choose between, and the
+> verdict below is **withdrawn pending re-measurement** (`trading_test/run_switch.sh`; the queue wrapper `queue_switch_rerun.sh` was removed on 2026-11-13 — see `trading_test/INDEX.md`:
+> both windows re-run on the fixed engine). The fix is in `engine._apply_delegate_section`:
+> export the delegate's whole section and release those keys from the scoped-out list;
+> after it, the switch reproduces the standalone 2-slot arm digit for digit on its first
+> four sessions.
+
 The strategy delegates each month to whichever of two arms had the better trailing month
 (`ts_7AZ_96MA_flow_review` or `ts_turning_point`), using only information available at the
 previous month's close (`trading_test/build_momentum_schedule.py`). It was derived on

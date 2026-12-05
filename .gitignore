@@ -44,6 +44,7 @@ shared/db/kaipanla.cache.db
 /backtest/results/
 backtest/results_backups/
 backtest/_results_backups_archive/
+backtest/_results_pruned_*/
 /logs/
 
 # ── IDE & Editor ────────────────────────────────────────────
@@ -89,3 +90,7 @@ utils/wechat_article_by_title_proxy.py
 
 # local DB backups
 shared/db/*.bak*
+
+# vendored third-party repos (cloned for evaluation, not part of the build)
+/trading_test/vendor/
+/trading_test/data/panel/

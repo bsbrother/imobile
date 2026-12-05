@@ -104,7 +104,10 @@ def test_listed_as_a_valid_source():
 def test_in_the_review_allowlist():
     """It delegates to a review strategy; without this the review never applies."""
     src = _engine_src()
-    block = re.search(r"if src in \(([^)]*)\)", src[src.index("review_adjustments"):], re.S)
+    tail = src[src.index("review_adjustments"):]
+    # the allowlist moved from `src` to `_review_src` when switch strategies started
+    # delegating to review strategies; accept either name.
+    block = re.search(r"if (?:_review_src|src) in \(([^)]*)\)", tail, re.S)
     assert block and "'ts_flow_turning'" in block.group(1), \
         "missing from the review allowlist — every review adjustment silently skipped"
 

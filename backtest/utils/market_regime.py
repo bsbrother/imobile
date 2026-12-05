@@ -192,6 +192,22 @@ def get_regime_config(regime: MarketRegime, config_manager) -> dict:
         except ValueError:
             pass
 
+    # Hard override for the hold clock, after the multipliers. config.json ships
+    # max_hold_days=1 for every regime (with min_hold_days=2, which contradicts it), and a
+    # one-day hold is what keeps the book at ~30% deployed: positions never stack, so however
+    # large a ticket gets the account only ever has two or three names open. FLOW_MAX_HOLD_DAYS
+    # overrides the number outright, for A/B only — unset keeps the shipped behaviour.
+    _hold_override = (_os.getenv('FLOW_MAX_HOLD_DAYS', '') or '').strip()
+    if _hold_override:
+        try:
+            _h = max(1, int(_hold_override))
+            if _h != config.get('max_hold_days'):
+                logger.info(f"FLOW_MAX_HOLD_DAYS={_h}: {regime} max_hold "
+                            f"{config.get('max_hold_days')} → {_h}d")
+            config['max_hold_days'] = _h
+        except ValueError:
+            logger.warning(f"FLOW_MAX_HOLD_DAYS={_hold_override!r} is not an integer — ignored")
+
     # Add late_trend_filter config
     filter_path = f'trading_rules.late_trend_filter.{regime}_market'
     filter_config = config_manager.get(filter_path, {})

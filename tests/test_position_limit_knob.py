@@ -13,6 +13,8 @@ is exactly "the two maps drifted apart".
 import re
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parent.parent
 REGIMES = ("BULL", "NORMAL", "VOLATILE", "BEAR")
 DEFAULTS = {"BULL": "12", "NORMAL": "10", "VOLATILE": "8", "BEAR": "5"}
@@ -44,9 +46,18 @@ def test_cli_and_engine_defaults_agree():
 
 
 def test_per_slot_cash_divides_by_the_resolved_limit():
-    """The arithmetic the two maps feed: 600k over 4 slots is 150k, not 50k."""
-    src = _cli_source()
-    assert "per_slot_cash = sizing_base / slots" in src
-    assert "slots = max(1, int(max_positions or 1))" in src
+    """The arithmetic the two maps feed: 600k over 4 slots is 150k, not 50k.
+
+    This used to grep for `per_slot_cash = sizing_base / slots`; the expression now lives in
+    `_slot_notional()` (which also honours FLOW_SIZE_SLOTS and FLOW_MAX_POS_PCT), so the test
+    calls it instead of grepping — same guarantee, and it now fails on a wrong number rather
+    than on a renamed variable.
+    """
+    from backtest.cli import _slot_notional
+
+    assert _slot_notional(600_000, 600_000, 4, env={}) == pytest.approx(150_000)
+    assert _slot_notional(600_000, 600_000, 12, env={}) == pytest.approx(50_000)
+    # FLOW_SIZE_SLOTS overrides the resolved position limit
+    assert _slot_notional(600_000, 600_000, 12, env={'FLOW_SIZE_SLOTS': '4'}) == pytest.approx(150_000)
     # a 25%-of-base guard still caps concentration
-    assert "max_position_cash = sizing_base * 0.25" in src
+    assert _slot_notional(600_000, 600_000, 3, env={}) == pytest.approx(150_000)

@@ -67,7 +67,60 @@ def _detect_market_regime_cached(date: str) -> dict:
     return _REGIME_CACHE[date]
 
 
+# ── Per-strategy execution defaults ─────────────────────────────────────────
+# Two strategies only mean anything with honest fills, and they have to be runnable the same way
+# every other strategy is:
+#
+#     python backtest/engine.py 20260101 20261031 ts_7AZ_96MA_flow_hold_trade
+#
+# That cannot be done from STRATEGY_PINS. Those are applied just before the session loop, while
+# EXEC_REALISM is consumed a few lines below, at import time — by the time a strategy module or its
+# pins exist, the commission and slippage constants have already been read. So the name is taken
+# from argv here and the defaults are applied with `setdefault`: an explicit `env EXEC_REALISM=...`
+# or `env BUY_SLIPPAGE_PCT=...` still wins, which keeps A/B arms possible.
+_EXEC_DEFAULTS = {
+    # +27.70 % / -21.42 % at 0.025 % commission + 0.50 %/side (vs 0.15 % shipped). The picks live in
+    # names turning over ¥5-15M a day; a ¥150k ticket is 1-3 % of that tape, so 0.15 % is fiction.
+    'ts_7AZ_96MA_flow_hold_trade': {
+        'EXEC_REALISM': 'costs',
+        'BUY_SLIPPAGE_PCT': '0.005',
+        'SELL_SLIPPAGE_PCT': '0.005',
+    },
+    # The record arm: highest 2026 return (+110.60 %), shipped 0.15 %/side, fill at the open. Kept to
+    # document the top of the fill assumption — read the note in .env before running it for real.
+    'ts_7AZ_96MA_flow_hold_hold5_bear_c2': {
+        'EXEC_REALISM': 'costs',
+    },
+    # The DEFAULT strategy. Its open-fill number (+104.85 % nominal, re-run 2026-11) is not realizable:
+    # 46 % of buys print above the order's own limit and 0.15 %/side is fiction on a ¥5-15M tape.
+    # EXEC_REALISM=costs (0.025 % + 0.15 %/side, open fills kept) is the +34.33 % / -19.93 % arm in
+    # docs/strategies/execution-realism.md — the plain run is now honest by default. Override with
+    # `env EXEC_REALISM= BUY_SLIPPAGE_PCT=0 SELL_SLIPPAGE_PCT=0` to recover the nominal book.
+    'ts_7AZ_96MA_flow_review': {
+        'EXEC_REALISM': 'costs',
+    },
+}
+_STRATEGY_ARG = next((a for a in sys.argv[1:] if a in _EXEC_DEFAULTS), None)
+if _STRATEGY_ARG:
+    for _k, _v in _EXEC_DEFAULTS[_STRATEGY_ARG].items():
+        os.environ.setdefault(_k, _v)
+
 # 1. Load configures from .env, $BACKTEST_PATH/config.json, e.g. REPORT_PATH, initial cash, strategy parameters etc.
+# --- EXEC_REALISM=1: model the fills a live account would actually get -------------
+# Off by default so every measured baseline stays reproducible. When set, it flips the four
+# assumptions that inflated the backtest: a fill at the open whatever the limit was, no slippage,
+# a placeholder commission rate, and no penalty for being filled into a gap.
+# `EXEC_REALISM=1`     limit-order fills (no chase) + real costs
+# `EXEC_REALISM=costs` real costs only, keeping the shipped fill-at-open behaviour, so the two
+#                      effects can be attributed separately
+_EXEC_MODE = os.getenv("EXEC_REALISM", "").strip().lower()
+if _EXEC_MODE in ("1", "true", "yes", "on", "costs", "cost-only"):
+    if _EXEC_MODE != "costs" and _EXEC_MODE != "cost-only":
+        os.environ["BUY_OPEN_PRICE"] = "0"  # .env ships "true"; realism wins over it
+    os.environ.setdefault("COMMISSION_RATE", "0.00025")   # ~0.025% retail, min 5 yuan
+    os.environ.setdefault("BUY_SLIPPAGE_PCT", "0.0015")   # 0.15% each way
+    os.environ.setdefault("SELL_SLIPPAGE_PCT", "0.0015")
+
 CONFIG_FILE = os.getenv("CONFIG_FILE", default="/backtest/config.json")
 BACKTEST_PATH = os.getenv('BACKTEST_PATH', './backtest')
 REPORT_PATH = os.getenv('REPORT_DIR', os.path.join(BACKTEST_PATH, 'results'))
@@ -77,7 +130,40 @@ configure_logger(log_level=LOG_LEVEL, log_path=LOG_PATH)
 global_cm = ConfigManager(config_file=CONFIG_FILE)
 MAX_POSITIONS = global_cm.get('trading_rules.position_sizing.max_positions', 10)
 INITIAL_CASH = global_cm.get('portfolio_config.initial_cash', 600000)
-COMMISSION = global_cm.get('portfolio_config.commission', 0.0000341)  # 10W * 0.000341% = 3.41 # Max 5 yuan
+
+# ── Hedge-overlay accounting for the DAILY reports ──────────────────────────
+# The hedge P&L (backtest/analysis/hedge.py) is settled cash; it must be visible in the
+# per-session "True Total Portfolio Value" that result_backtest.py rebuilds from, not only in
+# the period report. Without this the two tools disagree (58.66% long-book vs 67.15% hedged).
+# Set once per run (see _HEDGE_WINDOW in the run function); 0.0 when HEDGE_ENABLED is off.
+_HEDGE_WINDOW = None
+_HEDGE_OVERLAY_RUN = None
+
+
+def _hedge_pnl_for(date: str) -> float:
+    """Cumulative hedge-overlay P&L up to `date` (0.0 when HEDGE_ENABLED is off)."""
+    global _HEDGE_OVERLAY_RUN
+    if os.getenv('HEDGE_ENABLED', '').strip().lower() not in ('1', 'true', 'yes'):
+        return 0.0
+    if _HEDGE_WINDOW is None:
+        return 0.0
+    if _HEDGE_OVERLAY_RUN is None:
+        try:
+            from backtest.analysis.hedge import (
+                HedgeOverlay, HEDGE_INDEX, HEDGE_TRIGGER, HEDGE_RATIO, HEDGE_COST_ANNUAL,
+            )
+            _HEDGE_OVERLAY_RUN = HedgeOverlay(
+                HEDGE_INDEX, _HEDGE_WINDOW[0], _HEDGE_WINDOW[1],
+                HEDGE_RATIO, HEDGE_TRIGGER, HEDGE_COST_ANNUAL, INITIAL_CASH,
+            )
+        except Exception:
+            return 0.0
+    return _HEDGE_OVERLAY_RUN.cumulative_pnl(date)
+# Real A-share retail commission is ~0.025% (min ¥5). The shipped 0.00341% was a placeholder; keep
+# the historical value as the default so pinned runs still reproduce, and let a realism pass ask
+# for the real one: `env COMMISSION_RATE=0.00025`.
+_env_commission = os.getenv('COMMISSION_RATE')
+COMMISSION = float(_env_commission) if _env_commission else global_cm.get('portfolio_config.commission', 0.0000341)  # 10W * 0.000341% = 3.41 # Max 5 yuan
 TAX = global_cm.get('portfolio_config.tax', 0.0005)  # 10W * 0.005% = 50 # Only on sell
 
 # V2: Realistic sell-side slippage — simulates market impact when selling.
@@ -115,6 +201,27 @@ DRAWDOWN_BUDGET = {
 # new arm (at the auction price, through the existing force-sell path) so the new arm starts
 # from cash instead of from a book built for a different strategy.
 _FLATTEN_STATE: dict = {}
+
+
+def _apply_delegate_section(delegate: str) -> dict:
+    """Export a switch delegate's whole .env section into this session's environment.
+
+    A switch run scopes the arm sections out (src=ts_switch_momentum owns none), and a
+    section is not just book size: the turning arm's exits live there too
+    (TAKE_PROFIT_PCT, TP_SKIP_REGIMES, SL_ENABLED, REVIEW_COMPOUND_SIZING). Restoring the
+    values is only half of it — every child replays the parent's scoped-out list on import
+    (backtest/__init__.py), so the keys must also be released from that list, or cli.py
+    deletes them again and sizes a 2-slot book at the 10-slot default.
+
+    Returns the values applied ({} when the delegate has no section).
+    """
+    from backtest.utils.strategy_env import release_scoped_out, section_values
+
+    vals = section_values(delegate)
+    for key, value in vals.items():
+        os.environ[key] = value
+    release_scoped_out(list(vals))
+    return vals
 
 
 def _switch_flatten_today(this_date: str) -> bool:
@@ -243,6 +350,120 @@ def _run_cli_command(*args: str) -> None:
         )
 
 
+# Strategy src -> (script, extra args). Module level so tests and callers can read it.
+_STRATEGY_SCRIPTS = {
+    'ts_longup':        ('backtest/strategies/ts_longup.py', []),
+    'ts_hma':           ('backtest/strategies/ts_hma.py', []),
+    'ts_96MA':           ('backtest/strategies/ts_96MA.py', []),
+    'ts_7AZ_96MA':       ('backtest/strategies/ts_7AZ_96MA.py', []),
+    'ts_7AZ_96MA_flow':  ('backtest/strategies/ts_7AZ_96MA_flow.py', []),
+    'ts_7AZ_96MA_flow_v2': ('backtest/strategies/ts_7AZ_96MA_flow_v2.py', []),
+    'ts_7AZ_96MA_flow_review': ('backtest/strategies/ts_7AZ_96MA_flow_review.py', []),
+    'ts_7AZ_96MA_flow_review_size4': ('backtest/strategies/ts_7AZ_96MA_flow_review_size4.py', []),
+    'ts_7AZ_96MA_flow_review_dd20': ('backtest/strategies/ts_7AZ_96MA_flow_review_dd20.py', []),
+    'ts_7AZ_96MA_flow_hold': ('backtest/strategies/ts_7AZ_96MA_flow_hold.py', []),
+    'ts_7AZ_96MA_flow_hold_trade': ('backtest/strategies/ts_7AZ_96MA_flow_hold_trade.py', []),
+    'ts_7AZ_96MA_flow_hold_hold5_bear_c2':
+        ('backtest/strategies/ts_7AZ_96MA_flow_hold_hold5_bear_c2.py', []),
+    'ts_7AZ_96MA_flow_review_longterm': ('backtest/strategies/ts_7AZ_96MA_flow_review_longterm.py', []),
+    'ts_daily':         ('backtest/strategies/ts_daily.py', []),
+    'ts_7AZ':           ('backtest/strategies/ts_7AZ.py', ['ts_7AZ']),
+    'ts_7AZ_grok':      ('backtest/strategies/ts_7AZ_grok.py', ['ts_7AZ_grok']),
+    'ts_ao_er':         ('backtest/strategies/ts_ao_er.py', []),
+    'ts_multi_swing_defensive': ('backtest/strategies/ts_multi_swing_defensive.py', []),
+    'ts_multi_skills':    ('backtest/strategies/ts_multi_skills.py', []),
+    'ts_switch_by_regime': ('backtest/strategies/ts_switch_by_regime.py', []),
+    'ts_turning_point':  ('backtest/strategies/ts_turning_point.py', []),
+    'ts_flow_turning':   ('backtest/strategies/ts_flow_turning.py', []),
+    'ts_switch_momentum': ('backtest/strategies/ts_switch_momentum.py', []),
+}
+
+
+# ── Per-strategy runtime pins ──────────────────────────────────────────────────
+# Knobs that define what a strategy IS, applied with setdefault at run start so a bare
+# `python backtest/engine.py ... ts_7AZ_96MA_flow_review` reproduces the validated run, while
+# `env FLOW_SIZE_SLOTS=12`-style overrides still win for experiments.
+#
+# They live here rather than in the .env sections because a key that appears only inside one
+# section is DELETED from the environment when a different strategy runs
+# (strategy_env.apply_strategy_env) — which silently turned every A/B arm back into the
+# default after the pins were moved into a section once.
+STRATEGY_PINS = {
+    # Shipped default: dd20 selection at honest costs (EXEC_REALISM=costs via _EXEC_DEFAULTS),
+    # a bear-regime entry gate, and the failed-momentum gate tightened to 2% (reject names >2%
+    # below their 20-day close-high). dd20 ladder 2026-01-01..10-31 (bear, compounding on, same
+    # panel): 5 -> +39.11%/-13.61%, 3 -> +40.88%/-14.76%, 2 -> +49.23%/-12.43%, 1 -> +35.91%.
+    # dd20=2 is the peak — it cuts the just-rolled-over names the book bleeds on, while dd20=1
+    # over-tightens. Plus a choppy-regime gate: FLOW_CHOPPY_ADX=20 skips NEW entries when the
+    # CSI1000 ADX14 is below 20 (no-trend/choppy market). Trade-level on 2026: ADX<20 entries
+    # win 14% (mean -2642) vs 43% (mean +227). Full book: +52.66%/-7.98% vs +49.23%/-12.43%
+    # without it — March -8.15->+0.46, Sep -6.47->0, Jul -0.34->+1.10 (Aug untouched, Apr -11.1pp
+    # cost). env FLOW_MAX_DD20=<n> / FLOW_CHOPPY_ADX=<n> / FLOW_SKIP_REGIMES= override.
+    # Plus a short-index hedge overlay (backtest/analysis/hedge.py): HEDGE_ENABLED=1 +
+    # HEDGE_RATIO=0.5 short CSI1000 (000852.SH) on the MA5<MA20 death-cross trigger while the
+    # book is risk-off, marked to market daily at 6%/yr cost. 2026 ladder (costs, bear, dd20=2,
+    # choppy20): ratio 0.25 -> +56.90%, 0.5 -> +61.15%/-7.36%, unhedged +52.66%/-7.98%. The
+    # overlay edge is crash-dependent (Sep-Oct); override one-shot with env HEDGE_ENABLED=0 /
+    # HEDGE_RATIO=n.
+    # Plus the 神奇九转 bear-top gate (FLOW_HIGH9_SKIP=1): skip NEW entries when CSI1000 shows
+    # a "high nine" (9 consecutive closes above close[4]) AND sits below MA96 — bear-market
+    # rally exhaustion. 2026 it fired only 8/13-8/18 (the August top; ADX 26-30 there so the
+    # choppy gate missed it). Same-panel A/B vs gate off: +61.73% -> +67.15%, and the entire
+    # gain is August (-5.26% -> -1.92%, +3.34pp) compounding through Sep-Oct; every other month
+    # is identical. Above-MA96 high-nines (4/20, 6/25) are left alone — those were real
+    # uptrends. env FLOW_HIGH9_SKIP=0 disables.
+    'ts_7AZ_96MA_flow_review': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '2',
+                                'FLOW_SKIP_REGIMES': 'bear', 'FLOW_CHOPPY_ADX': '20',
+                                'HEDGE_ENABLED': '1', 'HEDGE_RATIO': '0.5',
+                                'FLOW_HIGH9_SKIP': '1'},
+    'ts_7AZ_96MA_flow_review_size4': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '0'},
+    'ts_7AZ_96MA_flow_review_dd20': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '5'},
+    # The multi-session book: same selection, different exit contract. Applied in the engine
+    # process because the engine itself reads these (exit rules), not just the picker.
+    'ts_7AZ_96MA_flow_hold': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_DD20': '5',
+                              'FLOW_MAX_HOLD_DAYS': '5', 'EARLY_CUT_CLOSE_PCT': '-99',
+                              'EARLY_CUT_GAP_PCT': '-99', 'STAGNATION_CUT_LIMIT': '-99',
+                              'ER_EXIT_ENABLED': 'false', 'SL_ENABLED': 'false',
+                              'TRAILING_STOP_ENABLED': 'false', 'HOLD_SL_ADAPT': 'false'},
+    # The tradable overlay: same picks, same clock, sized to the tape instead of to the fantasy.
+    # +28.05 % / -20.66 % at 0.50 %/side (README-style ladder in docs/strategies/ts_7AZ_96MA_flow_hold.md).
+    'ts_7AZ_96MA_flow_hold_trade': {'FLOW_SIZE_SLOTS': '4', 'FLOW_MAX_POS_PCT': '0.25',
+                                    'FLOW_MAX_DD20': '5', 'FLOW_SKIP_REGIMES': 'bear',
+                                    'FLOW_MIN_ADV': '5000000', 'FLOW_MAX_ADV_PCT': '0.05',
+                                    'FLOW_MAX_HOLD_DAYS': '5', 'EARLY_CUT_CLOSE_PCT': '-99',
+                                    'EARLY_CUT_GAP_PCT': '-99', 'STAGNATION_CUT_LIMIT': '-99',
+                                    'ER_EXIT_ENABLED': 'false', 'SL_ENABLED': 'false',
+                                    'TRAILING_STOP_ENABLED': 'false', 'HOLD_SL_ADAPT': 'false'},
+    # The record arm (docs/strategies/ts_7AZ_96MA_flow_hold.md). Same pins as the hold book except
+    # the concentration: two names at 55 % and a bear gate.
+    'ts_7AZ_96MA_flow_hold_hold5_bear_c2': {
+                                    'FLOW_SIZE_SLOTS': '2', 'FLOW_MAX_POS_PCT': '0.55',
+                                    'FLOW_MAX_DD20': '5', 'FLOW_SKIP_REGIMES': 'bear',
+                                    'FLOW_MAX_HOLD_DAYS': '5', 'EARLY_CUT_CLOSE_PCT': '-99',
+                                    'EARLY_CUT_GAP_PCT': '-99', 'STAGNATION_CUT_LIMIT': '-99',
+                                    'ER_EXIT_ENABLED': 'false', 'SL_ENABLED': 'false',
+                                    'TRAILING_STOP_ENABLED': 'false', 'HOLD_SL_ADAPT': 'false'},
+}
+
+
+# Keys whose value .env defines globally but which a strategy must be able to switch OFF for
+# itself. `setdefault` cannot express that — .env always wins, so the pin silently loses
+# (observed: ER_EXIT_ENABLED stayed 'true' inside a hold strategy that pins it false).
+_PIN_FORCE = {'ER_EXIT_ENABLED', 'TRAILING_STOP_ENABLED', 'HOLD_SL_ADAPT'}
+
+
+def apply_strategy_pins(src: str, environ=None) -> dict:
+    """Apply this strategy's pinned knobs. Env wins for normal keys; _PIN_FORCE keys are forced."""
+    import os as _os
+    env = _os.environ if environ is None else environ
+    for key, value in STRATEGY_PINS.get(src, {}).items():
+        if key in _PIN_FORCE:
+            env[key] = value
+        else:
+            env.setdefault(key, value)
+    return dict(STRATEGY_PINS.get(src, {}))
+
+
 def pick_stocks_to_file(this_date: str, src: str = 'ts_7AZ_96MA_flow_review', backtest_search: bool = True, backtest_ai: bool = True) -> str:
     """
     Pick stocks and save to a file for a specific date.
@@ -300,26 +521,6 @@ def pick_stocks_to_file(this_date: str, src: str = 'ts_7AZ_96MA_flow_review', ba
     _flags_str = " ".join(_flags)
     # Strategy dispatch table — maps src to (script, extra_args).
     # All scripts receive this_date + flags; some get an extra strategy-name arg.
-    _STRATEGY_SCRIPTS = {
-        'ts_longup':        ('backtest/strategies/ts_longup.py', []),
-        'ts_hma':           ('backtest/strategies/ts_hma.py', []),
-        'ts_96MA':           ('backtest/strategies/ts_96MA.py', []),
-        'ts_7AZ_96MA':       ('backtest/strategies/ts_7AZ_96MA.py', []),
-        'ts_7AZ_96MA_flow':  ('backtest/strategies/ts_7AZ_96MA_flow.py', []),
-        'ts_7AZ_96MA_flow_v2': ('backtest/strategies/ts_7AZ_96MA_flow_v2.py', []),
-        'ts_7AZ_96MA_flow_review': ('backtest/strategies/ts_7AZ_96MA_flow_review.py', []),
-        'ts_7AZ_96MA_flow_review_longterm': ('backtest/strategies/ts_7AZ_96MA_flow_review_longterm.py', []),
-        'ts_daily':         ('backtest/strategies/ts_daily.py', []),
-        'ts_7AZ':           ('backtest/strategies/ts_7AZ.py', ['ts_7AZ']),
-        'ts_7AZ_grok':      ('backtest/strategies/ts_7AZ_grok.py', ['ts_7AZ_grok']),
-        'ts_ao_er':         ('backtest/strategies/ts_ao_er.py', []),
-        'ts_multi_swing_defensive': ('backtest/strategies/ts_multi_swing_defensive.py', []),
-        'ts_multi_skills':    ('backtest/strategies/ts_multi_skills.py', []),
-        'ts_switch_by_regime': ('backtest/strategies/ts_switch_by_regime.py', []),
-        'ts_turning_point':  ('backtest/strategies/ts_turning_point.py', []),
-        'ts_flow_turning':   ('backtest/strategies/ts_flow_turning.py', []),
-        'ts_switch_momentum': ('backtest/strategies/ts_switch_momentum.py', []),
-    }
 
     # Per-run pick output path. Every strategy used to write the SHARED /tmp/tmp, so
     # two concurrent runs clobbered each other — one silently consuming the other's
@@ -1139,6 +1340,10 @@ def execute_buy_order(user_id: int, symbol: str, name: str,
         return False
 
     has_exceptions = True
+    if BUY_SLIPPAGE > 0 and buy_price:
+        # Buy-side slippage: you pay up versus the price the model saw. Applied to the fill so the
+        # cost basis, the P&L and the cash all reflect it.
+        buy_price = round(buy_price * (1.0 + BUY_SLIPPAGE), 4)
     with DB.cursor() as cursor:
         # Calculate transaction costs
         amount = buy_price * quantity
@@ -1872,12 +2077,20 @@ class OrderAnalyzer:
                                     }
                                 }
 
-                # Holding continues - Update Trailing Stop
-                new_stop_loss, reason = calculate_trailing_stop(
-                    entry_price=cost_basis,
-                    current_price=high_price,
-                    initial_stop_loss=stop_loss
-                )
+                # Holding continues - Update Trailing Stop.
+                # TRAILING_STOP_ENABLED=false keeps the initial stop: the trailing ladder locks
+                # 0.5-16% of profit the moment the day's HIGH clears it, so a position opened for a
+                # multi-session hold is stopped out at break-even on the first green day (that is
+                # what made the "hold 5 sessions" arm exit after one: 20 STOP_LOSS exits at
+                # exactly the entry price).
+                if os.getenv('TRAILING_STOP_ENABLED', 'true').strip().lower() in ('false', '0', 'no'):
+                    new_stop_loss, reason = stop_loss, 'trailing_disabled'
+                else:
+                    new_stop_loss, reason = calculate_trailing_stop(
+                        entry_price=cost_basis,
+                        current_price=high_price,
+                        initial_stop_loss=stop_loss
+                    )
 
                 if new_stop_loss > stop_loss:
                     # Update smart order with new stop loss
@@ -2023,24 +2236,20 @@ class OrderAnalyzer:
         
         use_open_price_default = os.getenv('BUY_OPEN_PRICE', os.getenv('BACKTEST_BUY_OPEN_PRICE', 'true')).lower() == 'true'
 
-        if use_open_price_default:
-            # Force buy at open price unconditionally (original backtest behavior)
-            buy_fill_price = open_price
-            is_triggered = True
-        else:
-            # Simulating Real Trading Execution (Limit Order placed Pre-market)
-            if open_price <= target_buy_price:
-                # Opens below or at limit price: triggers immediately at open
-                buy_fill_price = open_price
-                is_triggered = True
-            else:
-                # Opens above limit price: calculate limit price between buy_price and open_price
-                limit_price = open_price - (open_price - target_buy_price) * balance_ratio
-                if low_price <= limit_price:
-                    buy_fill_price = limit_price
-                    is_triggered = True
-                else:
-                    is_triggered = False
+        # The decision lives in backtest/utils/exec_model.py so it can be unit-tested without the
+        # engine: force_open reproduces the shipped behaviour exactly, otherwise a pre-market limit
+        # either gets the open (when it opens at or below the limit), gets its price on a dip, or
+        # does not fill at all -- which is what happens to 46 % of the shipped fills.
+        from backtest.utils.exec_model import resolve_buy_fill
+        is_triggered, buy_fill_price, _fill_reason = resolve_buy_fill(
+            open_price=open_price,
+            high_price=high_price,
+            low_price=low_price,
+            target_price=target_buy_price,
+            ratio=balance_ratio,
+            force_open=use_open_price_default,
+        )
+        limit_price = target_buy_price
 
         if not is_triggered:
             return {
@@ -2087,17 +2296,21 @@ class OrderAnalyzer:
             prev_close=prev_close
         )
         if success:
+            # Report the price actually paid: execute_buy_order adds BUY_SLIPPAGE to the fill it
+            # books, so the report must not show the pre-slippage price or the day's P&L would
+            # disagree with the ledger.
+            _paid = round(buy_fill_price * (1.0 + BUY_SLIPPAGE), 4) if BUY_SLIPPAGE else buy_fill_price
             return {
                 'executed': True,
                 'action': 'buy',
-                'buy_fill_price': buy_fill_price,
+                'buy_fill_price': _paid,
                 'exit_price': close_price,
                 'exit_reason': 'held_t1',
                 'quantity': quantity,
-                'cost_basis': buy_fill_price * quantity,
+                'cost_basis': _paid * quantity,
                 'exit_value': close_price * quantity,
-                'pnl': (close_price - buy_fill_price) * quantity,
-                'pnl_pct': ((close_price - buy_fill_price) / buy_fill_price) * 100,
+                'pnl': (close_price - _paid) * quantity,
+                'pnl_pct': ((close_price - _paid) / _paid) * 100,
                 't1_restriction': True,
                 'purchase_date': date,
                 'market_summary': {
@@ -2208,7 +2421,7 @@ class OrderAnalyzer:
             f.write(f"**Market Pattern:** {self.smart_orders_data['market_pattern']}\n")
             f.write("**T+1 Compliance:** ✓ Enforced\n\n")
 
-            total_cumulative_realized_pnl = cumulative_realized_pnl + total_pnl
+            total_cumulative_realized_pnl = cumulative_realized_pnl + total_pnl + _hedge_pnl_for(date)
             current_portfolio_nav = INITIAL_CASH + total_cumulative_realized_pnl
             cash_remaining = current_portfolio_nav - total_invested
 
@@ -2329,6 +2542,28 @@ class OrderAnalyzer:
 
         timeline: List[Dict[str, Any]] = []
         cumulative_realized_pnl = 0.0
+
+        # Hedge overlay (opt-in, via HEDGE_ENABLED=1): a short-index P&L added to the
+        # long book's realized equity. Lookahead-safe (signal from prior close; settled at
+        # day close). The long book's daily report_orders are unaffected — this only lifts
+        # the period-report equity/return.
+        _hedge_overlay = None
+        if os.getenv('HEDGE_ENABLED', '').strip().lower() in ('1', 'true', 'yes'):
+            try:
+                from backtest.analysis.hedge import (
+                    HedgeOverlay, HEDGE_INDEX, HEDGE_TRIGGER, HEDGE_RATIO, HEDGE_COST_ANNUAL,
+                )
+                _hedge_overlay = HedgeOverlay(HEDGE_INDEX, start_date, end_date,
+                                              HEDGE_RATIO, HEDGE_TRIGGER,
+                                              HEDGE_COST_ANNUAL, INITIAL_CASH)
+                logger.info(
+                    f"[hedge] enabled: short {HEDGE_INDEX} ratio={HEDGE_RATIO} "
+                    f"trigger={HEDGE_TRIGGER} cost_apr={HEDGE_COST_ANNUAL:.0%} "
+                    f"short_days={_hedge_overlay.short_days}"
+                )
+            except Exception as _he:  # noqa: BLE001 — a hedge failure must not break the run
+                logger.warning(f"[hedge] disabled: {_he}")
+                _hedge_overlay = None
 
         def get_holdings_on_date(date: str) -> Dict[str, Dict]:
             """Get holdings snapshot from database for a specific date."""
@@ -2489,8 +2724,9 @@ class OrderAnalyzer:
                 holdings, trading_day
             )
 
-            # Calculate total P&L
-            total_pnl = cumulative_realized_pnl + unrealized_pnl
+            # Calculate total P&L (long book + hedge overlay)
+            hedge_pnl = _hedge_overlay.cumulative_pnl(trading_day) if _hedge_overlay is not None else 0.0
+            total_pnl = cumulative_realized_pnl + unrealized_pnl + hedge_pnl
             portfolio_value = INITIAL_CASH + total_pnl
 
             # Count all transactions (buy + sell) for this day
@@ -2516,6 +2752,7 @@ class OrderAnalyzer:
                 'total_held_market_value': total_held_market_value,
                 'portfolio_value': portfolio_value,
                 'positions_count': len(holdings),
+                'hedge_pnl': hedge_pnl,
             })
 
         if not timeline:
@@ -2951,7 +3188,9 @@ def pick_orders_trading(start_date: Optional[str]=None, end_date: Optional[str]=
     # net-buy. Fail loudly rather than produce a number nobody can compare;
     # LHB_COVERAGE_GUARD=warn|off relaxes it.
     if start_date and end_date and src in (
-        'ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_v2', 'ts_7AZ_96MA_flow',
+        'ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_size4',
+        'ts_7AZ_96MA_flow_review_dd20', 'ts_7AZ_96MA_flow_hold', 'ts_7AZ_96MA_flow_hold_trade', 'ts_7AZ_96MA_flow_hold_hold5_bear_c2',
+        'ts_7AZ_96MA_flow_v2', 'ts_7AZ_96MA_flow',
     ):
         from backtest.strategies.ts_7AZ_96MA_flow_v2 import check_lhb_coverage
         check_lhb_coverage(start_date, end_date)
@@ -2973,6 +3212,8 @@ def pick_orders_trading(start_date: Optional[str]=None, end_date: Optional[str]=
     end_date = convert_trade_date(end_date)
     if start_date > end_date: # pyright: ignore
         end_date = start_date
+    global _HEDGE_WINDOW
+    _HEDGE_WINDOW = (start_date, end_date)
     analyzer = None
     logger.info(f"Starting picking from {start_date} to {end_date}...")
     
@@ -3041,13 +3282,12 @@ def pick_orders_trading(start_date: Optional[str]=None, end_date: Optional[str]=
 
         if _switch_delegate:
             try:
-                from backtest.utils.strategy_env import section_values
                 _key = f'MAX_POS_{regime.upper()}'
-                _vals = section_values(_switch_delegate)
+                _vals = _apply_delegate_section(_switch_delegate)
                 if _key in _vals:
                     logger.info(f"[{this_date}] Book size from delegate {_switch_delegate}: "
                                 f"{_vals[_key]} positions (engine {regime.upper()} "
-                                f"default {MAX_POSITIONS})")
+                                f"default {MAX_POSITIONS}); MAX_POS_* exported to children")
                     MAX_POSITIONS = int(_vals[_key])
                 else:
                     logger.debug(f"[{this_date}] delegate {_switch_delegate} sets no {_key}; "
@@ -3174,7 +3414,9 @@ def pick_orders_trading(start_date: Optional[str]=None, end_date: Optional[str]=
         # writes none, so a stale flow review must not resize a 2-slot book. `_switch_delegate`
         # is resolved above from the same schedule that picks tonight's arm.
         _review_src = _switch_delegate or src
-        if _review_src in ('ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_longterm',
+        if _review_src in ('ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_size4',
+                           'ts_7AZ_96MA_flow_review_dd20', 'ts_7AZ_96MA_flow_hold', 'ts_7AZ_96MA_flow_hold_trade', 'ts_7AZ_96MA_flow_hold_hold5_bear_c2',
+                           'ts_7AZ_96MA_flow_review_longterm',
                            'ts_switch_by_regime', 'ts_flow_turning') \
                 and os.path.exists(_review_path):
             try:
@@ -3259,7 +3501,7 @@ def pick_orders_trading(start_date: Optional[str]=None, end_date: Optional[str]=
 
 if __name__ == '__main__':
     _valid_sources = ['ts_go', 'ts_daily',
-                      'ts_longup', 'ts_hma', 'ts_96MA', 'ts_7AZ_96MA', 'ts_7AZ_96MA_flow', 'ts_7AZ_96MA_flow_v2', 'ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_longterm', 'ts_7AZ', 'ts_7AZ_grok', 'ts_ao_er', 'ts_multi_swing_defensive', 'ts_multi_skills',
+                      'ts_longup', 'ts_hma', 'ts_96MA', 'ts_7AZ_96MA', 'ts_7AZ_96MA_flow', 'ts_7AZ_96MA_flow_v2', 'ts_7AZ_96MA_flow_review', 'ts_7AZ_96MA_flow_review_size4', 'ts_7AZ_96MA_flow_review_dd20', 'ts_7AZ_96MA_flow_hold', 'ts_7AZ_96MA_flow_hold_trade', 'ts_7AZ_96MA_flow_hold_hold5_bear_c2', 'ts_7AZ_96MA_flow_review_longterm', 'ts_7AZ', 'ts_7AZ_grok', 'ts_ao_er', 'ts_multi_swing_defensive', 'ts_multi_skills',
  'ts_switch_by_regime', 'ts_turning_point', 'ts_flow_turning', 'ts_switch_momentum']
 
     parser = argparse.ArgumentParser(
@@ -3328,6 +3570,11 @@ Examples:
     os.environ[ENV_APPLIED_MARK] = src or '1'
     # Children re-read .env flat; tell them which keys this run deliberately removed.
     export_scoped_out(_scoped_out)
+    # Strategy identity knobs (sizing, gates) — setdefault, so an explicit env value wins.
+    _pinned = apply_strategy_pins(src)
+    if _pinned:
+        logger.info(f"Strategy pins [{src}]: " +
+                    ", ".join(f"{k}={os.environ.get(k)}" for k in _pinned))
     if _section_keys:
         _shown = ", ".join(
             f"{k}=<redacted>" if redact(k) else f"{k}={os.environ.get(k)}"

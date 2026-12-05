@@ -41,7 +41,12 @@ case "$MODE" in
         echo "unknown mode $MODE"; exit 2 ;;
 esac
 
-SCHEDULE=trading_test/momentum_schedule_flatten.csv
+# One schedule file per mode — a holdout run must never overwrite the flatten schedule it
+# would otherwise share (the running engine re-reads this path on every session).
+case "$MODE" in
+    holdout) SCHEDULE=trading_test/momentum_schedule_holdout.csv ;;
+    *)       SCHEDULE=trading_test/momentum_schedule_flatten.csv ;;
+esac
 LOG=logs/switch_${MODE}_${STAMP}.log
 REVIEW=/tmp/review_adjustments_switch_${MODE}_${STAMP}.json
 OUTDIR=backtest/results

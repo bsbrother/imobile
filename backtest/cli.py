@@ -33,6 +33,35 @@ from .analysis.indicators import TechnicalIndicators
 from .utils.market_regime import detect_market_regime
 from .utils.limit_board import board_band
 
+def _slot_notional(initial_cash, sizing_cash, max_positions, env=None) -> float:
+    """Per-slot notional for one BUY — the whole sizing contract in one testable place.
+
+    base      initial capital, or the cash actually available when REVIEW_COMPOUND_SIZING
+              is on (max of the two, so early months are unchanged)
+    slots     FLOW_SIZE_SLOTS when set, otherwise the position cap
+    cap       25 % of base per position, whatever the slot maths says
+
+    The denominator matters more than the multiplier: with max_positions=12 and ~6 names
+    actually held, sizing at base/12 leaves the book ~29 % invested (2026 measured), so
+    FLOW_SIZE_SLOTS=6 is the knob that removes the cash drag.
+    """
+    env = os.environ if env is None else env
+    base = float(initial_cash or 0.0)
+    if env.get('REVIEW_COMPOUND_SIZING', 'false').lower() in ('1', 'true', 'yes'):
+        base = max(base, float(sizing_cash or 0.0))
+    override = (env.get('FLOW_SIZE_SLOTS', '') or '').strip()
+    try:
+        slots = int(override) if override else max(1, int(max_positions or 1))
+    except ValueError:  # a typo must not kill a run — fall back to the position cap
+        slots = max(1, int(max_positions or 1))
+    per_slot = base / max(1, slots)
+    try:
+        cap_pct = float(env.get('FLOW_MAX_POS_PCT', '0.25') or 0.25)
+    except ValueError:
+        cap_pct = 0.25
+    return min(per_slot, base * cap_pct)
+
+
 def create_parser() -> argparse.ArgumentParser:
     """Create and configure the argument parser."""
     parser = argparse.ArgumentParser(
@@ -513,8 +542,22 @@ def analyze_stocks_and_generate_orders(stocks_file: Optional[str] = None,
         # spent down inside the loop below, which would otherwise shrink later slots.
         sizing_cash_base = float(remaining_cash)
 
+        # Cap how many NEW positions one session may open. Turnover is the whole cost story at
+        # this holding period (410 round trips = ~0.33% each = 24% of capital a year), and the
+        # number of entries per day is the only lever that does not touch the entry signal.
+        # 0/unset keeps the shipped behaviour.
+        try:
+            _max_new_per_day = int(os.getenv('FLOW_MAX_NEW_PER_DAY') or 0)
+        except ValueError:
+            logger.warning(f"FLOW_MAX_NEW_PER_DAY={os.getenv('FLOW_MAX_NEW_PER_DAY')!r} is not an integer — ignored")
+            _max_new_per_day = 0
+        _new_entries = 0
+
         for symbol in symbols:
             try:
+                if _max_new_per_day and _new_entries >= _max_new_per_day:
+                    logger.info(f"Entry cap {_max_new_per_day}/day reached — skipping the rest of today's picks.")
+                    break
                 logger.info(f"Analyzing {symbol}...")
                 # Get historical data (up to base_date — always available)
                 stock_data = data_provider.get_stock_data(symbol, start_date, base_date)
@@ -650,22 +693,11 @@ def analyze_stocks_and_generate_orders(stocks_file: Optional[str] = None,
                     logger.info(f"Symbol {symbol} is already held, assigning 0 buy_quantity to preserve cash.")
                 else:
                     if position_sizing_enabled:
-                        # Sizing base. By default this is the INITIAL capital, which caps total
-                        # deployment at initial_cash forever: per_slot_cash * max_positions ==
-                        # initial_cash, so as equity grows past it the invested fraction decays
-                        # and the account accumulates idle cash.
-                        # REVIEW_COMPOUND_SIZING raises the base to the cash actually available,
-                        # so position size scales with the account. It never drops below the
-                        # original behaviour (the initial_cash floor), which keeps the early
-                        # months unchanged when equity is still near its starting value.
-                        sizing_base = float(initial_cash or 0.0)
-                        if os.getenv('REVIEW_COMPOUND_SIZING', 'false').lower() in ('1', 'true', 'yes'):
-                            sizing_base = max(sizing_base, sizing_cash_base)
-                        slots = max(1, int(max_positions or 1))
-                        per_slot_cash = sizing_base / slots
-                        # Max 25% of capital per position to avoid concentration (e.g. 中际旭创 at 59%)
-                        max_position_cash = sizing_base * 0.25
-                        effective_slot_cash = min(per_slot_cash, max_position_cash)
+                        # Sizing (see _slot_notional): the base is INITIAL capital unless
+                        # REVIEW_COMPOUND_SIZING is on, in which case it grows with the cash
+                        # actually available; the divisor is the position cap unless
+                        # FLOW_SIZE_SLOTS says how many names the run really holds.
+                        effective_slot_cash = _slot_notional(initial_cash, sizing_cash_base, max_positions)
                     else:
                         # Disable sizing limits — distribute ALL remaining cash evenly across remaining slots
                         effective_slot_cash = float(remaining_cash) / max(1, remaining_slots)
@@ -702,6 +734,69 @@ def analyze_stocks_and_generate_orders(stocks_file: Optional[str] = None,
                                 "skip_reason": "adjusted_qty_below_min_due_to_cash"
                             })
                             continue
+
+                    # Liquidity gates (both opt-in, both off by default).
+                    #
+                    # `latest` is the last row up to base_date — the target_date-1 close, the same
+                    # row the picker saw — so a name's turnover here is the PREVIOUS session's and
+                    # nothing from the target session leaks into the sizing.
+                    #
+                    #   FLOW_MIN_ADV=<yuan>      skip a name whose prior-session turnover is below
+                    #                            this. A desk trades liquid names, not every name
+                    #                            that scores well.
+                    #   FLOW_MAX_ADV_PCT=<frac>  cap the ticket at this share of that turnover. A
+                    #                            ticket that is 10%+ of a session's turnover cannot
+                    #                            fill at the open, whatever the model says.
+                    _min_adv = 0.0
+                    _max_adv_pct = 0.0
+                    try:
+                        _min_adv = float(os.getenv('FLOW_MIN_ADV') or 0)
+                        _max_adv_pct = float(os.getenv('FLOW_MAX_ADV_PCT') or 0)
+                    except ValueError:
+                        logger.warning(
+                            f"FLOW_MIN_ADV={os.getenv('FLOW_MIN_ADV')!r} / "
+                            f"FLOW_MAX_ADV_PCT={os.getenv('FLOW_MAX_ADV_PCT')!r} — not numbers, ignored")
+                        _min_adv = _max_adv_pct = 0.0
+
+                    if _min_adv > 0 or _max_adv_pct > 0:
+                        _adv = latest.get('amount') if hasattr(latest, 'get') else None
+                        if not _adv:
+                            try:
+                                _adv = float(latest.get('volume', 0) or 0) * float(buy_price)
+                            except (TypeError, ValueError):
+                                _adv = 0.0
+                        _adv = float(_adv or 0.0)
+
+                        if _min_adv > 0 and _adv < _min_adv:
+                            logger.info(f"Skip {symbol}: ADV ¥{_adv:,.0f} below FLOW_MIN_ADV ¥{_min_adv:,.0f}")
+                            skipped_buy_orders.append({
+                                "symbol": symbol,
+                                "name": latest.get('name', ''),
+                                "buy_price": buy_price,
+                                "remaining_cash": remaining_cash,
+                                "skip_reason": "below_min_adv",
+                                "adv": round(_adv, 2)
+                            })
+                            continue
+
+                        if _max_adv_pct > 0 and _adv > 0:
+                            _cap_qty = (int(_adv * _max_adv_pct / buy_price) // min_qty) * min_qty
+                            if _cap_qty < buy_quantity:
+                                logger.info(f"Liquidity cap {symbol}: qty {buy_quantity} -> {_cap_qty} "
+                                            f"(<= {_max_adv_pct:.0%} of ADV ¥{_adv:,.0f})")
+                                buy_quantity = _cap_qty
+                                if buy_quantity < min_qty:
+                                    logger.info(f"Skip {symbol}: liquidity cap below MIN_QUANTITY "
+                                                f"(ADV ¥{_adv:,.0f}, max {_max_adv_pct:.0%})")
+                                    skipped_buy_orders.append({
+                                        "symbol": symbol,
+                                        "name": latest.get('name', ''),
+                                        "buy_price": buy_price,
+                                        "remaining_cash": remaining_cash,
+                                        "skip_reason": "insufficient_liquidity",
+                                        "adv": round(_adv, 2)
+                                    })
+                                    continue
 
                 # Calculate expected metrics
                 potential_gain_pct = ((sell_take_profit - buy_price) / buy_price) * 100
@@ -746,6 +841,7 @@ def analyze_stocks_and_generate_orders(stocks_file: Optional[str] = None,
                 }
 
                 smart_orders.append(smart_order)
+                _new_entries += 1
 
                 logger.info(
                     f"✓ {symbol}: Buy@{buy_price:.2f} → TP@{sell_take_profit:.2f} / "
